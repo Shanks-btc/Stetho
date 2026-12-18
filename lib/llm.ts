@@ -16,8 +16,9 @@ const PREFERRED = [
   "meta-llama/Llama-3.3-70B-Instruct",
 ];
 
-const OPENUI_BASE = "https://api.thesys.dev/v1";
-const OPENUI_FREE_MODEL = "google/gemini-4-hydrogen-free";
+const OPENUI_BASE = process.env.OPENUI_BASE_URL || "https://api.thesys.dev/v1";
+const OPENUI_FREE_MODELS = ["google/gemini-4-neon-free", "google/gemini-4-carbon-free", "google/gemini-4-hydrogen-free"];
+const OPENUI_FREE_MODEL = OPENUI_FREE_MODELS[0];
 
 /**
  * Which model to use, in order:
@@ -67,9 +68,43 @@ export interface ChatMessage {
 }
 
 /** Streams the model's text. Throws if the request fails before any text arrives. */
-export async function* streamChat(messages: ChatMessage[], signal?: AbortSignal): AsyncGenerator<string> {
+let workingModel: string | null = null;
+
+/** Models to try in order. OpenUI Cloud's free models are sometimes unavailable, so we fall through them. */
+async function candidates(): Promise<string[]> {
+  const cfg = llmConfig();
+  if (cfg.provider === "OpenUI Cloud" && !process.env.LLM_API_KEY) {
+    const first = process.env.LLM_MODEL ? [process.env.LLM_MODEL] : [];
+    return [...new Set([...(workingModel ? [workingModel] : []), ...first, ...OPENUI_FREE_MODELS])];
+  }
+  return [await resolveModel()];
+}
+
+export async function* streamChat(messages: ChatMessage[], signal?: AbortSignal, onlyModel?: string): AsyncGenerator<string> {
+  const list = onlyModel ? [onlyModel] : await candidates();
+  let lastErr: unknown = null;
+  for (const model of list) {
+    let produced = false;
+    try {
+      for await (const chunk of streamOne(model, messages, signal)) {
+        produced = true;
+        yield chunk;
+      }
+      if (produced) {
+        workingModel = model;
+        return;
+      }
+      lastErr = new Error(`${model} returned no text`);
+    } catch (e) {
+      if (produced) throw e; // can't switch models mid-answer
+      lastErr = e;
+    }
+  }
+  throw lastErr ?? new Error("No model available");
+}
+
+async function* streamOne(model: string, messages: ChatMessage[], signal?: AbortSignal): AsyncGenerator<string> {
   const { apiKey, baseUrl } = llmConfig();
-  const model = await resolveModel();
   const res = await fetch(`${baseUrl}/chat/completions`, {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
@@ -96,9 +131,11 @@ export async function* streamChat(messages: ChatMessage[], signal?: AbortSignal)
       if (data === "[DONE]") return;
       try {
         const json = JSON.parse(data);
+        if (json.error) throw new Error(`${model}: ${json.error.message ?? JSON.stringify(json.error)}`);
         const delta: string | undefined = json.choices?.[0]?.delta?.content;
         if (delta) yield delta;
-      } catch {
+      } catch (e) {
+        if (e instanceof Error && e.message.startsWith(model)) throw e;
         /* keep-alive or partial line */
       }
     }
@@ -106,7 +143,7 @@ export async function* streamChat(messages: ChatMessage[], signal?: AbortSignal)
 }
 
 export function currentModelName() {
-  return llmConfig().model || resolvedModel || PREFERRED[0];
+  return workingModel || llmConfig().model || resolvedModel || PREFERRED[0];
 }
 
 /** Strips ``` fences and any prose before the first statement. */
@@ -126,7 +163,7 @@ export async function chatJSON<T>(system: string, user: string): Promise<T | nul
   const { apiKey, baseUrl } = llmConfig();
   if (!apiKey) return null;
   try {
-    const model = await resolveModel();
+    const model = workingModel ?? (await candidates())[0];
     const res = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },

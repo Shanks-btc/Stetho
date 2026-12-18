@@ -19,7 +19,7 @@ export async function GET(req: Request) {
     const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
       method: "POST",
       headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: cfg.model, stream: url.searchParams.get("raw") !== "nostream", messages: [{ role: "user", content: "Say hi" }] }),
+      body: JSON.stringify({ model: url.searchParams.get("model") ?? cfg.model, stream: url.searchParams.get("raw") !== "nostream", messages: [{ role: "user", content: "Say hi" }] }),
     });
     const body = await res.text();
     return Response.json({ ...out, status: res.status, raw: body.replace(/Bearer\s+\S+/g, "Bearer ***").slice(0, 1500) });
@@ -27,10 +27,14 @@ export async function GET(req: Request) {
   const t0 = Date.now();
   try {
     let text = "";
-    for await (const chunk of streamChat([
-      { role: "system", content: "Reply with exactly: root = Callout(\"ok\")" },
-      { role: "user", content: "ping" },
-    ])) {
+    for await (const chunk of streamChat(
+      [
+        { role: "system", content: "Reply with exactly: root = Callout(\"ok\")" },
+        { role: "user", content: "ping" },
+      ],
+      undefined,
+      url.searchParams.get("model") ?? undefined,
+    )) {
       text += chunk;
       if (text.length > 200) break;
     }
