@@ -92,6 +92,13 @@ function arr<T>(x: unknown): T[] {
 }
 
 export function normalizeScan(s: Scan): Scan {
+  if (s.device) {
+    const tidy = (x?: string) => x?.replace(/_/g, " ").replace(/\s+/g, " ").trim();
+    s.device.manufacturer = tidy(s.device.manufacturer?.replace(/\b(Technologies|Technology|Limited|Ltd\.?|Inc\.?|Corporation|Corp\.?|Co\.?)\b/gi, ""));
+    s.device.model = tidy(s.device.model);
+    // "Zinox" + "Zinox Elite" → "Zinox Elite"
+    if (s.device.manufacturer && s.device.model?.toLowerCase().startsWith(s.device.manufacturer.toLowerCase())) s.device.manufacturer = "";
+  }
   const b = s.battery;
   if (b) {
     b.designMWh = num(b.designMWh);
