@@ -44,7 +44,14 @@ Once you've fixed it, you scan again and the numbers prove it worked: **96Â°C â†
    - normalize the results
 
    The parts card shows which endpoint it used and what it cost per call.
-6. **Re-scan.** Run the same command again. Stetho compares the new scan with the first one and writes the `BeforeAfter` screen.
+6. **Live Mode.** After the scan, the scanner keeps a small link open on `127.0.0.1` only, guarded by a random
+   token. While you fix things, the page streams temperature, CPU and memory into the vitals monitor.
+   **Fix steps tick themselves when the readings confirm them** (for example, closing Chrome, switching the
+   power plan, plugging in the charger), and "Scan again" re-scans through the link without opening a new tab.
+   The sample machines get a simulated feed that responds to the steps you tick.
+7. **Instant screens, AI rewrite.** Every screen and patch appears instantly from the on-device writer. The model
+   then rewrites it for this person in the background, as an OpenUI Lang patch that merges statement by statement.
+8. **Re-scan.** Run the same command again. Stetho compares the new scan with the first one and writes the `BeforeAfter` screen.
 
 The deterministic writer (`lib/fallback.ts`) writes the same OpenUI Lang the model would. It's used when no key is set,
 as the reference the model improves on, and as a safety net: if the model's output doesn't parse, the client swaps in

@@ -84,6 +84,8 @@ code, pre, kbd { font-family: var(--mono); }
 .hero .mini-btn { color: var(--navy); background: #fff; border-color: #fff; }
 .hero-side p { color: rgba(220, 238, 244, 0.78); line-height: 1.6; font-size: 15.5px; margin: 0 0 22px; }
 .hero-cmd { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 16px; border-radius: 12px; background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.16); backdrop-filter: blur(10px); }
+.hero-cmd code::-webkit-scrollbar, .cmd code::-webkit-scrollbar, .cmd-box code::-webkit-scrollbar { display: none; }
+.hero-cmd code, .cmd code, .cmd-box code { scrollbar-width: none; }
 .hero-cmd code { flex: 1; font-size: 13px; color: var(--cyan); overflow-x: auto; white-space: nowrap; }
 .hero-cmd code::before { content: "PS> "; color: rgba(220, 238, 244, 0.4); }
 .hero-actions { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
