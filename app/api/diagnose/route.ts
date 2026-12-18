@@ -2,7 +2,7 @@ import { analyze, compare } from "@/lib/analyze";
 import { describeEvent, type Mode, type StethoEvent } from "@/lib/events";
 import { initialScreen, patchFor, type PatchContext } from "@/lib/fallback";
 import { cleanProgram, currentModelName, llmConfig, streamChat } from "@/lib/llm";
-import { analysisBrief, systemPrompt, validateProgram } from "@/lib/prompt";
+import { analysisBrief, compactPrompt, systemPrompt, validateProgram } from "@/lib/prompt";
 import { compactScan, normalizeScan, type Scan } from "@/lib/scan";
 import { mergeStatements } from "@openuidev/lang-core";
 
@@ -61,6 +61,7 @@ export async function POST(req: Request) {
         const user = edit
           ? [
               `CURRENT PROGRAM:\n${body.program}`,
+              platformLine(scan),
               `EVENT: ${describeEvent(body.event!)}`,
               body.event!.type === "rescan" && before ? `COMPARISON ROWS (use as-is in BeforeAfter): ${JSON.stringify(compare(before, scan))}` : "",
               `ANALYSIS: ${analysisBrief(analysis)}`,
@@ -68,6 +69,7 @@ export async function POST(req: Request) {
               "Reply with the patch only.",
             ].filter(Boolean).join("\n\n")
           : [
+              platformLine(scan),
               `USER COMPLAINT: ${complaint || "(none given, diagnose from the scan)"}`,
               `SCAN: ${JSON.stringify(compactScan(scan))}`,
               `ANALYSIS: ${analysisBrief(analysis)}`,
@@ -145,20 +147,31 @@ async function refine(req: Request, body: Body, scan: Scan, before: Scan | undef
     "Cache-Control": "no-cache, no-transform",
     "X-Stetho-Writer": useModel ? `${llmConfig().provider}:${currentModelName()}` : "none",
   };
-  if (!useModel || !body.program) return new Response("", { headers });
+  if (!useModel || !body.program) {
+    const text = body.event?.type === "ask" ? patchFor(body.event, { scan, complaint, mode, before }) : "";
+    return new Response(text, { headers });
+  }
   const analysis = analyze(scan, complaint);
   const user = [
     `CURRENT SCREEN (valid, already shown to the user, every number is correct):\n${body.program}`,
     body.event ? `WHAT JUST HAPPENED: ${describeEvent(body.event)}` : "WHAT JUST HAPPENED: the first diagnosis screen was shown.",
     body.event?.type === "rescan" && before ? `COMPARISON ROWS: ${JSON.stringify(compare(before, scan))}` : "",
+    platformLine(scan),
     `USER COMPLAINT: ${complaint || "(none)"}`,
     `SCAN: ${JSON.stringify(compactScan(scan))}`,
     `ANALYSIS: ${analysisBrief(analysis)}`,
-    [
+    body.event?.type === "ask"
+      ? [
+          `The user typed this question: "${body.event.question}".`,
+          `Answer it by composing a UI section: define ${body.event.id} = Answer(question, verdict, summary, [children]) and its children (name them ${body.event.id}_a, ${body.event.id}_b, ...).`,
+          "Pick the components that make the answer clearest: Checklist for safety or yes/no checks against the readings, Options for choices with costs (say costs are rough estimates), Vitals for relevant readings, FixPlan for steps, Callout for one warning.",
+          "Use the scan facts and name them. Reply with only these new statements. Do not change any other statement.",
+        ].join(" ")
+      : [
       "Improve this screen for this specific person and moment. Reply with a PATCH: only statements you change.",
       "Make the wording specific to their complaint and their readings (name their apps, their numbers, their situation).",
       "Keep every number, likelihood, step id, statement name and the root structure unless the event requires a change.",
-      "Do not touch parts, liveNote, or Query statements. 2 to 5 statements is ideal.",
+      "Do not touch parts, liveNote, asks, or Query statements. 2 to 5 statements is ideal.",
     ].join(" "),
   ]
     .filter(Boolean)
@@ -172,7 +185,7 @@ async function refine(req: Request, body: Body, scan: Scan, before: Scan | undef
       try {
         for await (const chunk of streamChat(
           [
-            { role: "system", content: systemPrompt({ edit: true, mode }) },
+            { role: "system", content: compactPrompt(mode) },
             { role: "user", content: user },
           ],
           req.signal,
@@ -187,8 +200,18 @@ async function refine(req: Request, body: Body, scan: Scan, before: Scan | undef
       } catch (err) {
         console.error("[refine] model failed:", err);
       }
+      // an answer must never stay a placeholder
+      if (body.event?.type === "ask" && !new RegExp(`^${body.event.id}\\s*=`, "m").test(sent)) {
+        controller.enqueue(encoder.encode("\n" + patchFor(body.event, { scan, complaint, mode, before })));
+      }
       controller.close();
     },
   });
   return new Response(stream, { headers });
+}
+
+function platformLine(scan: Scan) {
+  return scan.device?.platform === "mac"
+    ? "PLATFORM: macOS. Use macOS apps and System Settings paths (Activity Monitor, Login Items, Low Power Mode). Never mention Windows tools."
+    : "PLATFORM: Windows. Use Windows tools and Settings paths.";
 }

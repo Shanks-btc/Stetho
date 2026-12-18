@@ -9,7 +9,7 @@ import {
 } from "@openuidev/react-lang";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { z } from "zod/v4";
-import { ACTION_SPECS, SPECS, type CauseItem, type CompareRow, type FixStepItem, type PartItem, type VitalItem } from "@/lib/schema";
+import { ACTION_SPECS, SPECS, type CauseItem, type CheckItem, type CompareRow, type FixStepItem, type OptionItem, type PartItem, type VitalItem } from "@/lib/schema";
 
 // ── Host bridge: components talk to the page through this ──────────────────
 export interface StethoHost {
@@ -443,6 +443,96 @@ const Handoff = defineComponent({
   },
 });
 
+// ── Ask Stetho: answers the AI composes ─────────────────────────────────────
+const Answers = defineComponent({
+  ...spec("Answers"),
+  component: ({ props, renderNode }) => {
+    const items = ((props as { items?: unknown[] }).items ?? []).filter(Boolean);
+    if (!items.length) return null;
+    return <div className="answers">{renderNode(items)}</div>;
+  },
+});
+
+const Answer = defineComponent({
+  ...spec("Answer"),
+  component: ({ props, renderNode }) => {
+    const p = props as { question: string; verdict?: string; summary?: string; children?: unknown[] };
+    const kids = (p.children ?? []).filter(Boolean);
+    const pending = !kids.length && /reading your scan|building/i.test(p.summary ?? "");
+    const v = p.verdict ?? "info";
+    const word = { yes: "Yes", no: "No", depends: "It depends", info: "Answer" }[v] ?? "Answer";
+    return (
+      <div className={`panel answer v-${v} ${pending ? "pending" : ""}`}>
+        <div className="answer-q">
+          <span className="mono-label c-cyan">You asked</span>
+          <div className="answer-question">{p.question}</div>
+        </div>
+        <div className="answer-body">
+          {pending ? (
+            <div className="parts-loading">
+              <span className="scan-dot" /> {p.summary}
+            </div>
+          ) : (
+            <>
+              <div className="answer-head">
+                <span className={`verdict-chip v-${v}`}>{word}</span>
+                <span className="answer-summary">{p.summary}</span>
+              </div>
+              {kids.length ? <div className="answer-kids">{renderNode(kids)}</div> : null}
+            </>
+          )}
+        </div>
+      </div>
+    );
+  },
+});
+
+const Checklist = defineComponent({
+  ...spec("Checklist"),
+  component: ({ props }) => {
+    const p = props as { title: string; items?: Props<typeof CheckItem>[] };
+    return (
+      <div className="checklist">
+        <span className="mono-label">{p.title}</span>
+        <ul>
+          {(p.items ?? []).filter(Boolean).map((it, i) => (
+            <li key={i} className={it.ok === true ? "ok" : it.ok === false ? "bad" : "unk"}>
+              <span className="ck">{it.ok === true ? "✓" : it.ok === false ? "✕" : "?"}</span>
+              <span>
+                {it.text}
+                {it.note ? <small>{it.note}</small> : null}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  },
+});
+
+const Options = defineComponent({
+  ...spec("Options"),
+  component: ({ props }) => {
+    const p = props as { title: string; options?: Props<typeof OptionItem>[] };
+    return (
+      <div className="options-cmp">
+        <span className="mono-label">{p.title}</span>
+        <div className="opt-grid">
+          {(p.options ?? []).filter(Boolean).map((o, i) => (
+            <div key={i} className={`opt ${o.pick ? "pick" : ""}`}>
+              {o.pick ? <span className="tag t-cyan">Stetho's pick</span> : null}
+              <div className="opt-name">{o.name}</div>
+              {o.cost ? <div className="opt-cost">{o.cost}</div> : null}
+              {o.time ? <div className="opt-meta">{o.time}</div> : null}
+              {o.note ? <div className="opt-note">{o.note}</div> : null}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  },
+});
+
 // ── Actions & Button ───────────────────────────────────────────────────────
 const Actions = defineComponent({
   ...spec("Actions"),
@@ -470,7 +560,7 @@ const Button = defineComponent({
 });
 
 export const stethoLibrary = createLibrary({
-  components: [Screen, Vitals, CauseBoard, CheckCard, Verdict, FixPlan, Evidence, Callout, PartsCard, BeforeAfter, Handoff, Actions, Button],
+  components: [Screen, Vitals, CauseBoard, CheckCard, Verdict, FixPlan, Evidence, Callout, PartsCard, BeforeAfter, Handoff, Answers, Answer, Checklist, Options, Actions, Button],
   actions: ACTION_SPECS.map((a) => defineAction(a)),
   root: "Screen",
 });

@@ -125,6 +125,46 @@ const slowAfter: Scan = {
   power: { plan: "Balanced" },
 };
 
+const macAir: Scan = {
+  v: 1,
+  ts: now(),
+  sample: "mac",
+  device: { platform: "mac", manufacturer: "Apple", model: "MacBook Air", cpu: "Apple M2", cores: 8, ramGB: 8, os: "macOS 14.5", uptimeHours: 25 },
+  battery: { present: true, percent: 34, charging: false, designMWh: 4382, fullMWh: 3460, healthPct: 79, cycles: 642 },
+  thermal: { maxC: null, zonesC: [], source: "macOS hides temperature without sudo" },
+  cpu: { loadPct: 52 },
+  memory: { totalGB: 8, usedPct: 86 },
+  disks: [{ drive: "Macintosh HD", sizeGB: 251, freeGB: 57, freePct: 22 }],
+  topProcs: [
+    { name: "Google Chrome", memMB: 2210 },
+    { name: "Slack", memMB: 640 },
+    { name: "WindowServer", memMB: 410 },
+  ],
+  startup: ["Google Updater", "Zoom", "Dropbox", "Adobe Creative Cloud", "Spotify"].map((name) => ({ name })),
+  events: {
+    unexpectedShutdowns14d: 3,
+    kernelPower41_14d: 3,
+    bugchecks14d: 0,
+    throttling14d: 2,
+    recent: [
+      { time: "2026-12-17T21:42:10", id: -95, source: "macOS shutdown log", message: "Shut down because a temperature limit was exceeded (cause -95)" },
+      { time: "2026-12-15T19:05:31", id: -103, source: "macOS shutdown log", message: "Shut down because of a battery or power fault (cause -103)" },
+    ],
+  },
+  power: { plan: "Normal" },
+};
+
+const macAfter: Scan = {
+  ...macAir,
+  ts: now(),
+  battery: { present: true, percent: 91, charging: false, designMWh: 4382, fullMWh: 4330, healthPct: 99, cycles: 2 },
+  cpu: { loadPct: 18 },
+  memory: { totalGB: 8, usedPct: 58 },
+  topProcs: [{ name: "Google Chrome", memMB: 910 }],
+  events: { unexpectedShutdowns14d: 3, kernelPower41_14d: 3, bugchecks14d: 0, throttling14d: 2, recent: [] },
+  power: { plan: "Low Power Mode" },
+};
+
 export const SAMPLES: Sample[] = [
   {
     id: "hot",
@@ -149,5 +189,13 @@ export const SAMPLES: Sample[] = [
     blurb: "Dell Inspiron · 93% RAM used · 4% disk free",
     before: slowLaptop,
     after: slowAfter,
+  },
+  {
+    id: "mac",
+    label: "MacBook that dies on battery",
+    complaint: "My MacBook shuts off on battery even when it says 30% left.",
+    blurb: "MacBook Air M2 · 79% battery health · 642 cycles · macOS",
+    before: macAir,
+    after: macAfter,
   },
 ];

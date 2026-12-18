@@ -91,3 +91,56 @@ export const FIXES: Record<CauseId, FixStep[]> = {
     { id: "weekly", title: "Restart once a week", detail: "A weekly restart keeps things fast and lets updates install.", expert: "Weekly reboot cadence for updates and leak recovery.", minutes: 0, risk: "safe" },
   ],
 };
+
+type Platform = "windows" | "mac";
+type Override = Partial<Pick<FixStep, "title" | "detail" | "expert" | "command">> | null;
+
+/** macOS versions of the steps (null = step doesn't apply on a Mac). */
+const MAC: Partial<Record<CauseId, Record<string, Override>>> = {
+  overheating: {
+    apps: { detail: "Open Activity Monitor and quit the apps using the most CPU and memory, especially browsers with many tabs.", expert: "Activity Monitor → CPU tab, sort by % CPU, quit top consumers.", command: "Activity Monitor (⌘ Space, type Activity Monitor)" },
+    plan: { title: "Turn on Low Power Mode", detail: "Low Power Mode keeps the chip cooler and quieter, and you won't notice the difference for everyday work.", expert: "Enable Low Power Mode to cap sustained package power.", command: "System Settings > Battery > Low Power Mode" },
+    paste: { title: "Get it serviced (only if it's still hot)", detail: "If it still overheats after cleaning, the fan or thermal paste may need service. An Apple Store or repair shop can check it.", expert: "Fan/heatsink service; check SMC fan readings." },
+  },
+  battery: {
+    report: { title: "Check Battery Health", detail: "macOS shows the battery's maximum capacity and whether it recommends service.", expert: "Battery Health shows Maximum Capacity and Condition (Normal / Service Recommended).", command: "System Settings > Battery > Battery Health (ⓘ)" },
+    saver: { title: "Turn on Low Power Mode on battery", detail: "It lowers power spikes, so a worn battery is less likely to cut out.", expert: "Low Power Mode on battery reduces peak draw.", command: "System Settings > Battery > Low Power Mode" },
+    replace: { detail: "A new battery brings back full runtime. Apple or a repair shop can replace it, usually the same day.", expert: "Battery service through Apple or an authorized provider." },
+  },
+  memory: {
+    restart: { command: "Apple menu > Restart" },
+    bg: { title: "Remove apps that open at login", detail: "Some apps start with your Mac and keep running. Remove the ones you don't need.", expert: "Trim login items and background items.", command: "System Settings > General > Login Items" },
+  },
+  disk: {
+    cleanup: { title: "Free up storage", detail: "macOS shows what's using space and can empty the Trash and remove old files for you.", expert: "Use Storage recommendations; clear caches and old iOS backups.", command: "System Settings > General > Storage" },
+    downloads: { title: "Empty Downloads and the Trash", detail: "Old installers and videos in Downloads often take many gigabytes.", expert: "Purge ~/Downloads and the Trash.", command: "Finder > Downloads" },
+    ssd: null,
+  },
+  startup: {
+    startup: { title: "Remove login items", detail: "Open Login Items and remove apps you don't need the moment you log in.", expert: "Remove login items and disable background items.", command: "System Settings > General > Login Items" },
+    uninstall: { detail: "Old launchers and trial apps slow everything down. Drag them from Applications to the Trash.", expert: "Remove unused apps and their launch agents.", command: "Finder > Applications" },
+  },
+  driver: {
+    update: { title: "Install macOS updates", detail: "Install all updates. Crash fixes often arrive this way.", expert: "Apply pending macOS updates.", command: "System Settings > General > Software Update" },
+    gpu: null,
+    sfc: { title: "Run First Aid on the disk", detail: "Disk Utility checks the drive for errors and repairs them.", expert: "Disk Utility First Aid on the startup volume.", command: "Disk Utility > First Aid" },
+  },
+  uptime: {
+    restart: { detail: "Use Restart from the Apple menu so macOS starts fresh.", expert: "Full restart clears leaked memory and pending updates.", command: "Apple menu > Restart" },
+  },
+};
+
+export type CauseIdLike = CauseId;
+
+export function fixesFor(cause: CauseId, platform: Platform = "windows"): FixStep[] {
+  if (!(cause in FIXES)) return [];
+  if (platform !== "mac") return FIXES[cause];
+  const o = MAC[cause] ?? {};
+  return FIXES[cause]
+    .filter((s) => o[s.id] !== null)
+    .map((s) => {
+      const ov = o[s.id];
+      if (!ov) return s.command && /taskmgr|powercfg|shutdown \/r|cleanmgr|sfc|Settings >/.test(s.command) ? { ...s, command: undefined } : s;
+      return { ...s, ...ov };
+    });
+}

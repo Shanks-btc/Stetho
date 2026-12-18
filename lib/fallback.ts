@@ -5,7 +5,7 @@
  */
 import { analyze, compare, type Analysis, type Cause, type CauseId } from "./analyze";
 import type { Mode, StethoEvent } from "./events";
-import { EXPLAIN, FIXES } from "./fixes";
+import { EXPLAIN, fixesFor } from "./fixes";
 import type { Scan } from "./scan";
 
 const q = (v: unknown) => JSON.stringify(v);
@@ -67,7 +67,7 @@ export function initialScreen(scan: Scan, complaint: string, mode: Mode): string
   const a = analyze(scan, complaint);
   const top = a.causes[0];
   const ev = mode === "expert" ? evidenceStmt(scan) : null;
-  const children = ["vitals", "verdict", "causes", ...(ev ? ["evidence"] : []), ...(top?.question ? ["check1"] : []), "actions"];
+  const children = ["vitals", "verdict", "causes", ...(ev ? ["evidence"] : []), ...(top?.question ? ["check1"] : []), "asks", "actions"];
   const tone = top && top.id !== "other" && EXPLAIN[top.id].severity !== "low" ? "alert" : "calm";
   const subtitle = complaint ? `“${complaint.slice(0, 90)}”` : "Stetho read your laptop's sensors and logs";
   const out = [
@@ -81,6 +81,7 @@ export function initialScreen(scan: Scan, complaint: string, mode: Mode): string
     out.push(`check1 = CheckCard(${q(top.question.id)}, ${q(top.question.text)}, ${q(top.question.options)}, ${q(top.question.why)})`);
   }
   out.push(
+    `asks = Answers([])`,
     `actions = Actions([fixBtn, techBtn])`,
     `fixBtn = Button(${q(top ? `Fix the ${top.name.toLowerCase()}` : "Show general tune-up")}, @StartFix(${q(top?.id ?? "uptime")}), "primary")`,
     `techBtn = Button("Get a technician instead", @Escalate(), "ghost")`,
@@ -138,7 +139,7 @@ export function patchFor(event: StethoEvent, ctx: PatchContext): string {
     case "startFix": {
       const cause = a.causes.find((c) => c.id === event.cause) ?? top;
       const id: CauseId = cause && cause.id !== "other" ? cause.id : "uptime";
-      const steps = FIXES[id].map((s) => ({
+      const steps = fixesFor(id, ctx.scan.device?.platform).map((s) => ({
         id: s.id,
         title: s.title,
         detail: ctx.mode === "expert" ? s.expert : s.detail,
@@ -147,7 +148,7 @@ export function patchFor(event: StethoEvent, ctx: PatchContext): string {
         ...(s.command ? { command: s.command } : {}),
       }));
       const part = cause?.part;
-      const children = ["vitals", "plan", "liveNote", ...(id === "battery" || id === "overheating" ? ["safety"] : []), ...(part ? ["partsCard"] : []), "actions"];
+      const children = ["vitals", "plan", "liveNote", ...(id === "battery" || id === "overheating" ? ["safety"] : []), ...(part ? ["partsCard"] : []), "asks", "actions"];
       const out = [
         `root = Screen(${q(`Fix: ${cause?.name ?? "Tune-up"}`)}, ${q(`${a.device} · ${steps.length} steps, safest first`)}, "alert", [${children.join(", ")}])`,
         `plan = FixPlan(${q(ctx.mode === "expert" ? "Remediation steps" : "Do these in order")}, ${q(steps)})`,
@@ -176,7 +177,7 @@ export function patchFor(event: StethoEvent, ctx: PatchContext): string {
         ...(top ? [`Most likely: ${top.name} (${top.likelihood}%)`] : []),
       ];
       return [
-        `root = Screen(${q(`${a.device}: technician handoff`)}, "Send this to a repair shop so they start with the facts", "calm", [verdict, handoff, actions])`,
+        `root = Screen(${q(`${a.device}: technician handoff`)}, "Walk into the repair shop with facts, not guesses", "calm", [verdict, handoff, asks, actions])`,
         verdictStmt(a, ctx.mode),
         `handoff = Handoff("For the technician", ${q(complaint(ctx.complaint, top))}, ${q(points)})`,
         `actions = Actions([backBtn])`,
@@ -188,7 +189,7 @@ export function patchFor(event: StethoEvent, ctx: PatchContext): string {
       const fixed = rows.length > 0 && rows.filter((r) => r.improved).length >= Math.ceil(rows.length / 2);
       const after = analyze(ctx.scan, ctx.complaint);
       return [
-        `root = Screen(${q(fixed ? `${a.device}: fixed` : `${a.device}: re-scan`)}, ${q(fixed ? "Measured, not guessed: here's the difference" : "Some readings are still off")}, ${q(fixed ? "success" : "alert")}, [result, compare, vitals, actions])`,
+        `root = Screen(${q(fixed ? `${a.device}: fixed` : `${a.device}: re-scan`)}, ${q(fixed ? "Measured, not guessed: here's the difference" : "Some readings are still off")}, ${q(fixed ? "success" : "alert")}, [result, compare, vitals, asks, actions])`,
         `result = Verdict(${q(fixed ? "Fixed. The readings are back to healthy" : "Better, but not done yet")}, ${q(fixed ? "Problem resolved" : after.causes[0]?.name ?? "Still checking")}, ${fixed ? 95 : 60}, ${q(fixed ? "low" : "medium")}, ${q(
           fixed ? "Stetho compared your new scan with the first one. Keep the habits from the fix plan and it should stay this way." : "Some numbers improved. Try the remaining steps, or get a technician.",
         )})`,
@@ -207,6 +208,15 @@ export function patchFor(event: StethoEvent, ctx: PatchContext): string {
     }
     case "say":
       return `actions = Actions([note, fixBtn])\nnote = Callout(${q(`You tapped “${event.text}”.`)}, "info")\n`;
+    case "ask": {
+      const items = a.vitals.map((v) => ({ text: `${v.label}: ${v.value}`, ok: v.status === "good" ? true : v.status === "bad" || v.status === "warn" ? false : null, note: v.detail }));
+      return [
+        `${event.id} = Answer(${q(event.question)}, "info", ${q(
+          top ? `Stetho's AI is offline, so here are the readings that matter. The most likely issue is ${top.name.toLowerCase()} (${top.likelihood}%).` : "Stetho's AI is offline, so here are the readings that matter.",
+        )}, [${event.id}_c])`,
+        `${event.id}_c = Checklist("From your scan", ${q(items)})`,
+      ].join("\n") + "\n";
+    }
   }
 }
 

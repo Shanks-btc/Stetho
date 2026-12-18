@@ -17,6 +17,8 @@ export interface Scan {
   ts: string;
   sample?: string;
   device?: {
+    /** "windows" (default) or "mac" */
+    platform?: "windows" | "mac";
     manufacturer?: string;
     model?: string;
     cpu?: string;

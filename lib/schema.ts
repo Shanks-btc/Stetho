@@ -50,6 +50,20 @@ export const CompareRow = z.object({
   improved: z.boolean(),
 });
 
+export const CheckItem = z.object({
+  text: z.string(),
+  ok: z.boolean().nullable().optional().describe("true = fine, false = problem, null = unknown"),
+  note: z.string().optional(),
+});
+
+export const OptionItem = z.object({
+  name: z.string(),
+  cost: z.string().optional(),
+  time: z.string().optional(),
+  note: z.string().optional(),
+  pick: z.boolean().optional().describe("true for the option Stetho recommends"),
+});
+
 export interface ComponentSpec {
   name: string;
   description: string;
@@ -135,6 +149,32 @@ export const SPECS: ComponentSpec[] = [
     name: "Handoff",
     description: "A ready-to-send summary for a repair technician, when the fix needs a professional.",
     props: z.object({ title: z.string(), summary: z.string(), points: z.array(z.string()) }),
+  },
+  {
+    name: "Answers",
+    description: "Container for answers to questions the user typed. The app manages it: never define it yourself.",
+    props: z.object({ items: nodes }),
+  },
+  {
+    name: "Answer",
+    description:
+      "A section that answers one question the user asked, built from their scan. verdict gives a one-word take. children are any components that make the answer clear (Checklist, Options, Vitals, Callout, FixPlan, Evidence).",
+    props: z.object({
+      question: z.string(),
+      verdict: z.enum(["yes", "no", "depends", "info"]).optional(),
+      summary: z.string(),
+      children: nodes.optional(),
+    }),
+  },
+  {
+    name: "Checklist",
+    description: "Items checked against the scan, each fine, a problem, or unknown.",
+    props: z.object({ title: z.string(), items: z.array(CheckItem) }),
+  },
+  {
+    name: "Options",
+    description: "Side-by-side choices (e.g. DIY vs repair shop vs replace) with cost, time and a recommended pick.",
+    props: z.object({ title: z.string(), options: z.array(OptionItem) }),
   },
   {
     name: "Actions",

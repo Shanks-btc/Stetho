@@ -11,7 +11,7 @@ import { normalize } from "../lib/monid";
 import { normalizeScan } from "../lib/scan";
 
 test("analyzer ranks the right cause for each sample", () => {
-  const expected: Record<string, string> = { hot: "overheating", battery: "battery", slow: "memory" };
+  const expected: Record<string, string> = { hot: "overheating", battery: "battery", slow: "memory", mac: "battery" };
   for (const s of SAMPLES) assert.equal(analyze(s.before, s.complaint).causes[0].id, expected[s.id]);
 });
 

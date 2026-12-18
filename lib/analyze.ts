@@ -59,6 +59,8 @@ export function analyze(scan: Scan, complaint = ""): Analysis {
   const startupCount = scan.startup?.length ?? 0;
   const uptime = scan.device?.uptimeHours;
   const top = scan.topProcs?.[0];
+  const mac = scan.device?.platform === "mac";
+  const crashWord = mac ? "kernel panics or crash shutdowns" : "blue-screen crashes (BugCheck)";
 
   // ── Vitals ──────────────────────────────────────────────────────────────
   const vitals: Vital[] = [];
@@ -71,7 +73,7 @@ export function analyze(scan: Scan, complaint = ""): Analysis {
           status: t.maxC >= 90 ? "bad" : t.maxC >= 80 ? "warn" : "good",
           detail: t.maxC >= 90 ? "Too hot: Windows will throttle or cut power" : t.maxC >= 80 ? "Running warm" : "Normal",
         }
-      : { key: "temp", label: "CPU temperature", value: "n/a", status: "unknown", detail: "Windows hides this sensor without admin" },
+      : { key: "temp", label: "CPU temperature", value: "n/a", status: "unknown", detail: mac ? "macOS hides this sensor without sudo" : "Windows hides this sensor without admin" },
   );
   if (b.present !== false && b.wearUnknown) {
     vitals.push({ key: "battery", label: "Battery health", value: "n/a", status: "unknown", detail: "This laptop doesn't report battery wear" });
@@ -107,7 +109,7 @@ export function analyze(scan: Scan, complaint = ""): Analysis {
     label: "Sudden shutdowns (14d)",
     value: String(ev.kernelPower41_14d ?? ev.unexpectedShutdowns14d ?? 0),
     status: (ev.kernelPower41_14d ?? 0) >= 3 ? "bad" : (ev.kernelPower41_14d ?? 0) >= 1 ? "warn" : "good",
-    detail: ev.throttling14d ? `${ev.throttling14d} thermal throttling events` : "Event Viewer, Kernel-Power 41",
+    detail: ev.throttling14d ? `${ev.throttling14d} ${mac ? "heat-related shutdowns" : "thermal throttling events"}` : mac ? "macOS shutdown log" : "Event Viewer, Kernel-Power 41",
   });
 
   // ── Raw scores (before symptom weighting) ───────────────────────────────
@@ -127,7 +129,7 @@ export function analyze(scan: Scan, complaint = ""): Analysis {
   }
   if (ev.throttling14d) {
     raw.overheating.s += Math.min(30, 8 + ev.throttling14d);
-    raw.overheating.evidence.push(`${ev.throttling14d} thermal throttling events in 14 days`);
+    raw.overheating.evidence.push(mac ? `${ev.throttling14d} shutdowns caused by heat in 14 days (macOS log)` : `${ev.throttling14d} thermal throttling events in 14 days`);
   }
   if ((scan.cpu?.loadPct ?? 0) >= 80) {
     raw.overheating.s += 10;
@@ -167,7 +169,7 @@ export function analyze(scan: Scan, complaint = ""): Analysis {
   }
   if (ev.bugchecks14d) {
     raw.driver.s += 25 + ev.bugchecks14d * 5;
-    raw.driver.evidence.push(`${ev.bugchecks14d} blue-screen crashes (BugCheck) in 14 days`);
+    raw.driver.evidence.push(`${ev.bugchecks14d} ${crashWord} in 14 days`);
   }
   if (uptime != null && uptime >= 72) {
     raw.uptime.s += uptime >= 168 ? 20 : 10;
@@ -230,8 +232,8 @@ export function analyze(scan: Scan, complaint = ""): Analysis {
   const against: Partial<Record<CauseId, string>> = {};
   if (b.healthPct != null && b.healthPct >= 80) against.battery = `Battery holds ${b.healthPct}% of its design capacity`;
   if (t.maxC != null && t.maxC < 80) against.overheating = `CPU at ${Math.round(t.maxC)}°C, normal`;
-  else if (t.maxC == null && !ev.throttling14d) against.overheating = "No thermal throttling events in 14 days";
-  if (!ev.bugchecks14d) against.driver = "No blue-screen crashes in 14 days";
+  else if (t.maxC == null && !ev.throttling14d) against.overheating = mac ? "No heat-related shutdowns in 14 days" : "No thermal throttling events in 14 days";
+  if (!ev.bugchecks14d) against.driver = mac ? "No kernel panics in 14 days" : "No blue-screen crashes in 14 days";
   if (m.usedPct != null && m.usedPct < 80) against.memory = `${m.usedPct}% of RAM in use, fine`;
   if (sys && sys.freePct >= 15) against.disk = `${sys.freePct}% of ${sys.drive} free, fine`;
   if (startupCount < 10) against.startup = `Only ${startupCount} startup apps`;

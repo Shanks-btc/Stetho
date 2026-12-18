@@ -4,7 +4,7 @@ import { HostContext, stethoLibrary, type StethoHost } from "@/components/stetho
 import { ScannerRing, Trace, toneFor } from "@/components/visuals";
 import type { Mode, StethoEvent } from "@/lib/events";
 import { initialScreen, patchFor } from "@/lib/fallback";
-import { FIXES } from "@/lib/fixes";
+import { fixesFor, type CauseIdLike } from "@/lib/fixes";
 import { fetchLive, fetchLiveScan, simulate, verifyStep, vitalsFromScan, type LiveVitals } from "@/lib/live";
 import { SAMPLES, type Sample } from "@/lib/samples";
 import { decodeScan, normalizeScan, type Scan } from "@/lib/scan";
@@ -30,6 +30,8 @@ interface Update {
   bytes: number;
   source: "instant" | "ai" | "live";
   ms: number;
+  /** size of the whole screen as JSON after this update (what a JSON UI would re-send) */
+  json: number;
 }
 
 const STORE_KEY = "stetho.session.v2";
@@ -104,6 +106,9 @@ export default function Home() {
   const [pasteText, setPasteText] = useState("");
   const [showRescan, setShowRescan] = useState(false);
   const [hist, setHist] = useState<LiveVitals[]>([]);
+  const [askText, setAskText] = useState("");
+  const [askBusy, setAskBusy] = useState(false);
+  const askN = useRef(0);
   const [liveState, setLiveState] = useState<"off" | "real" | "sim" | "lost">("off");
   const liveBase = useRef<LiveVitals | null>(null);
   const aiAbort = useRef<AbortController | null>(null);
@@ -111,7 +116,8 @@ export default function Home() {
   const st = useRef({ program, scan, before, complaint, mode, phase, fixCause, sample });
   st.current = { program, scan, before, complaint, mode, phase, fixCause, sample };
 
-  const command = `irm ${origin}/scan.ps1 | iex`;
+  const [os, setOs] = useState<"windows" | "mac">("windows");
+  const command = os === "mac" ? `curl -fsSL ${origin}/scan.sh | bash` : `irm ${origin}/scan.ps1 | iex`;
   const hasScreen = !!program;
 
   // ── program updates ───────────────────────────────────────────────────────
@@ -120,7 +126,7 @@ export default function Home() {
     setProgram(next);
   }, []);
 
-  const log = useCallback((u: Update) => setUpdates((x) => [...x.slice(-9), u]), []);
+  const log = useCallback((u: Omit<Update, "json">) => setUpdates((x) => [...x.slice(-40), { ...u, json: jsonSize(st.current.program) }]), []);
 
   /** Ask the model to improve the current screen. Streams a patch; each finished statement merges at once. */
   const refine = useCallback(
@@ -172,11 +178,12 @@ export default function Home() {
           const next = mergeStatements(st.current.program, rest);
           if (safe(next)) commit(next);
         }
-        if (text.trim()) log({ label: "AI rewrite", bytes: size(text), source: "ai", ms: Math.round(performance.now() - t0) });
+        if (text.trim()) log({ label: event?.type === "ask" ? "AI answer" : "AI rewrite", bytes: size(text), source: "ai", ms: Math.round(performance.now() - t0) });
       } catch {
         /* aborted or offline: the instant screen stays */
       } finally {
         if (aiAbort.current === ac) setAiBusy(false);
+        if (event?.type === "ask") setAskBusy(false);
       }
     },
     [commit, log],
@@ -246,6 +253,29 @@ export default function Home() {
     [applyLocal, refine, hist],
   );
 
+  /** Ask Stetho: an instant placeholder section, then the AI composes the real answer as a patch. */
+  const ask = useCallback(
+    (question: string) => {
+      const q = question.trim().slice(0, 200);
+      if (!q || !st.current.program || askBusy) return;
+      const id = `ask${++askN.current}`;
+      const prog = st.current.program;
+      const current = prog.match(/^asks\s*=\s*Answers\(\[(.*)\]\)/m)?.[1];
+      const ids = current ? current.split(",").map((x) => x.trim()).filter(Boolean) : [];
+      let patch = `asks = Answers([${[...ids, id].join(", ")}])\n${id} = Answer(${JSON.stringify(q)}, "info", "Reading your scan to build this answer…", [])\n`;
+      const rootLine = prog.split("\n").find((l) => /^root\s*=/.test(l));
+      if (rootLine && !/\basks\b/.test(rootLine)) {
+        const withAsks = /\bactions\b/.test(rootLine) ? rootLine.replace(/\bactions\b/, "asks, actions") : rootLine.replace(/\]\)\s*$/, ", asks])");
+        patch = `${withAsks}\n${patch}`;
+      }
+      setAskBusy(true);
+      setAskText("");
+      applyLocal(`ask`, patch, false);
+      void refine({ type: "ask", id, question: q });
+    },
+    [applyLocal, refine, askBusy],
+  );
+
   const doRescan = useCallback(
     (fresh: Scan, prev: Scan) => {
       setBefore(prev);
@@ -265,6 +295,7 @@ export default function Home() {
   // ── arriving from the scanner (#scan=...) ────────────────────────────────
   useEffect(() => {
     setOrigin(window.location.origin);
+    if (/Mac OS X|Macintosh/.test(navigator.userAgent) && !/iPhone|iPad/.test(navigator.userAgent)) setOs("mac");
     const hash = window.location.hash;
     if (hash.startsWith("#paste")) setPasteMode(true);
     const m = hash.match(/#scan=([\w-]+)/);
@@ -329,7 +360,7 @@ export default function Home() {
       setLiveState("sim");
       const iv = setInterval(() => {
         const s = st.current;
-        const steps = s.fixCause && s.fixCause in FIXES ? FIXES[s.fixCause as keyof typeof FIXES].length : 5;
+        const steps = s.fixCause ? fixesFor(s.fixCause as CauseIdLike, s.scan?.device?.platform).length || 5 : 5;
         const progress = s.phase === "done" ? 1 : s.phase === "fix" ? doneRef.current / steps : 0;
         setHist((h) => [...h.slice(-59), simulate(sample.before, sample.after, progress, performance.now())]);
       }, 1200);
@@ -345,7 +376,7 @@ export default function Home() {
   useEffect(() => {
     if (phase !== "fix" || !fixCause || !liveBase.current || hist.length < 2) return;
     const now = hist[hist.length - 1];
-    const ids = (fixCause in FIXES ? FIXES[fixCause as keyof typeof FIXES] : []).map((s) => s.id);
+    const ids = fixesFor(fixCause as CauseIdLike, scan?.device?.platform).map((s) => s.id);
     for (const id of ids) {
       if (verified[id] || doneSteps[id]) continue;
       const why = verifyStep(id, liveBase.current, now);
@@ -452,6 +483,8 @@ export default function Home() {
     setVerified({});
     setUpdates([]);
     setBefore(undefined);
+    setAskBusy(false);
+    askN.current = 0;
     liveBase.current = null;
     if (clearScan) {
       setScan(null);
@@ -510,6 +543,14 @@ export default function Home() {
                   Stetho reads your laptop's real sensors and logs (heat, battery wear, memory, crash events) and answers with a repair
                   screen, not a wall of text. Fix it while the readings move live, then scan again to prove it worked.
                 </p>
+                <div className="os-toggle" role="group" aria-label="Your laptop">
+                  <button className={os === "windows" ? "on" : ""} onClick={() => setOs("windows")}>
+                    Windows · PowerShell
+                  </button>
+                  <button className={os === "mac" ? "on" : ""} onClick={() => setOs("mac")}>
+                    macOS · Terminal
+                  </button>
+                </div>
                 <div className="hero-cmd">
                   <code>{command}</code>
                   <button className="mini-btn" onClick={() => void navigator.clipboard?.writeText(command)}>
@@ -520,7 +561,7 @@ export default function Home() {
                   <a className="btn light" href="#cases">
                     Try a sample machine <span aria-hidden>↓</span>
                   </a>
-                  <a className="btn glass" href="/scan.ps1" target="_blank">
+                  <a className="btn glass" href={os === "mac" ? "/scan.sh" : "/scan.ps1"} target="_blank">
                     Read the scanner
                   </a>
                 </div>
@@ -535,7 +576,7 @@ export default function Home() {
               </div>
             </div>
             <div className="hero-strip">
-              <span className="mono-label">Windows · PowerShell · read-only · no admin</span>
+              <span className="mono-label">Windows & macOS · read-only · no admin, no sudo</span>
               <span className="mono-label">Thermal · Battery · Memory · Storage · Event log · Live</span>
               <span className="mono-label">Built with OpenUI</span>
             </div>
@@ -560,7 +601,7 @@ export default function Home() {
               <div className="step-card">
                 <div className="step-num">01</div>
                 <h3>Scan the machine</h3>
-                <p>One PowerShell line reads temperature, battery design vs. real capacity, memory, disk, startup apps, and 14 days of shutdown and crash events.</p>
+                <p>One line in PowerShell or Terminal reads battery wear, memory, disk, startup apps and 14 days of shutdown causes (on Windows also temperature and throttling).</p>
               </div>
               <div className="step-card">
                 <div className="step-num">02</div>
@@ -580,9 +621,9 @@ export default function Home() {
               <div>
                 <div className="eyebrow">02 — TRY A MACHINE</div>
                 <h2 className="display">
-                  Three laptops,
+                  Four laptops,
                   <br />
-                  <span className="display-2">three diagnoses.</span>
+                  <span className="display-2">four diagnoses.</span>
                 </h2>
               </div>
               <p>No Windows laptop handy? These sample machines have real-shaped scans, a simulated live feed, and a follow-up scan to show the fix.</p>
@@ -612,7 +653,10 @@ export default function Home() {
                   <span className="display-2">Keep the answer.</span>
                 </h2>
               </div>
-              <p>Every Stetho screen is written by the model in OpenUI Lang and streamed in. Each tap changes a few hundred bytes, not the whole page.</p>
+              <p>
+                Every Stetho screen is OpenUI Lang, and each tap changes a few hundred bytes, not the whole page. Ask it anything and the AI builds the answer into
+                the screen. If it needs a repair shop, you walk in with facts, not guesses: Stetho writes the technician note for you.
+              </p>
             </div>
             <div className="versus">
               <div className="vs-card">
@@ -729,6 +773,35 @@ export default function Home() {
                   <Renderer response={program} library={stethoLibrary} isStreaming={false} onAction={onAction} toolProvider={toolProvider} />
                 </div>
               )}
+              {hasScreen && (
+                <div className="ask">
+                  <span className="mono-label c-cyan">Ask Stetho · the AI builds the answer into the screen</span>
+                  <form
+                    className="ask-row"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      ask(askText);
+                    }}
+                  >
+                    <input value={askText} onChange={(e) => setAskText(e.target.value)} placeholder="e.g. Is it safe to leave it charging overnight?" maxLength={200} />
+                    <button className="btn primary" disabled={askBusy || !askText.trim()}>
+                      {askBusy ? "Building…" : "Ask"}
+                    </button>
+                  </form>
+                  <div className="ask-chips">
+                    {(phase === "fix"
+                      ? ["What if I skip the last step?", "How much would a repair shop charge?", "Can I keep using it today?"]
+                      : phase === "done"
+                        ? ["How do I stop this coming back?", "Should I still replace anything?"]
+                        : ["Is it safe to keep using it?", "Can I leave it charging overnight?", "Is it worth repairing or should I replace it?"]
+                    ).map((c) => (
+                      <button key={c} disabled={askBusy} onClick={() => ask(c)}>
+                        {c}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               {error && <div className="callout t-danger err">{error}</div>}
             </div>
 
@@ -740,7 +813,11 @@ export default function Home() {
                     <i /> {liveState === "real" ? "LIVE" : liveState === "sim" ? "LIVE · SIMULATED" : liveState === "lost" ? "LINK LOST" : "SNAPSHOT"}
                   </span>
                 </div>
-                <Trace label="CPU temperature" unit="°C" values={hist.map((h) => h.tempC)} tone={toneFor("temp", latest?.tempC)} min={30} max={100} />
+                {hist.some((h) => h.tempC != null) ? (
+                  <Trace label="CPU temperature" unit="°C" values={hist.map((h) => h.tempC)} tone={toneFor("temp", latest?.tempC)} min={30} max={100} />
+                ) : (
+                  <Trace label={latest?.charging ? "Battery · charging" : "Battery charge"} unit="%" values={hist.map((h) => h.batteryPct)} tone={(latest?.batteryPct ?? 100) < 20 ? "red" : "cyan"} />
+                )}
                 <Trace label="CPU load" unit="%" values={hist.map((h) => h.cpuPct)} tone={toneFor("cpu", latest?.cpuPct)} />
                 <Trace label="Memory in use" unit="%" values={hist.map((h) => h.memPct)} tone={toneFor("mem", latest?.memPct)} />
                 <div className="monitor-note">
@@ -771,15 +848,28 @@ export default function Home() {
                 <div className="meter-row">
                   same screen as JSON <b>{program ? formatBytes(jsonSize(program)) : "—"}</b>
                 </div>
-                {updates.slice(-4).map((u, i) => (
+                {updates.slice(-3).map((u, i) => (
                   <div className="meter-row" key={i}>
                     {u.source === "ai" ? "◆ " : u.source === "live" ? "◉ " : "· "}
                     {u.label} <b>{formatBytes(u.bytes)}</b>
                   </div>
                 ))}
+                {updates.length > 1 && (
+                  <div className="meter-total">
+                    This session: <b>{formatBytes(updates.reduce((a, u) => a + u.bytes, 0))}</b> of OpenUI Lang for {updates.length} updates. Re-sending the
+                    screen as JSON each time: {formatBytes(updates.reduce((a, u) => a + u.json, 0))} (
+                    <b>{(updates.reduce((a, u) => a + u.json, 0) / Math.max(1, updates.reduce((a, u) => a + u.bytes, 0))).toFixed(1)}× smaller</b>).
+                  </div>
+                )}
                 <div className="writer-line">
                   <span className={`ai-dot ${aiBusy ? "on" : ""}`} />
-                  {aiBusy ? "AI is rewriting the screen…" : lastAi ? `AI rewrite in ${(lastAi.ms / 1000).toFixed(1)}s` : "Instant screen"}
+                  {writer === "none"
+                    ? "AI offline · instant screens only"
+                    : aiBusy
+                      ? "AI is rewriting the screen…"
+                      : lastAi
+                        ? `${lastAi.label} in ${(lastAi.ms / 1000).toFixed(1)}s`
+                        : "Instant screen"}
                   {writer && writer !== "deterministic" && writer !== "none" ? ` · ${writer.split(":").pop()}` : ""}
                 </div>
               </div>
@@ -793,7 +883,7 @@ export default function Home() {
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <span className="mono-label c-cyan">Follow-up scan</span>
             <h2>Scan again to measure the fix</h2>
-            <p>Run the same command in PowerShell. Stetho compares the new readings with the first scan and shows the difference.</p>
+            <p>Run the same command again in {os === "mac" ? "Terminal" : "PowerShell"}. Stetho compares the new readings with the first scan and shows the difference.</p>
             <div className="cmd-box">
               <code>{command}</code>
               <button className="mini-btn" onClick={() => void navigator.clipboard?.writeText(command)}>

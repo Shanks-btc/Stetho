@@ -6,7 +6,8 @@ export type StethoEvent =
   | { type: "escalate" }
   | { type: "rescan" }
   | { type: "mode"; mode: Mode }
-  | { type: "say"; text: string };
+  | { type: "say"; text: string }
+  | { type: "ask"; id: string; question: string };
 
 export type Mode = "beginner" | "expert";
 
@@ -26,5 +27,7 @@ export function describeEvent(e: StethoEvent): string {
       return `The user switched to ${e.mode} mode. Rewrite the visible text for a ${e.mode}, keep the same structure and numbers.`;
     case "say":
       return `The user tapped "${e.text}".`;
+    case "ask":
+      return `The user typed a question: "${e.question}". Answer it by defining ${e.id} = Answer(...) built from their scan.`;
   }
 }
