@@ -7,12 +7,24 @@ Instead of a 600-word chat answer listing nine possible causes, Stetho reads you
 then answers with a screen: live readings, ranked causes, one-tap questions and a fix plan you tick off.
 Once you've fixed it, you scan again and the numbers prove it worked: **96°C → 61°C ✓**.
 
+## In numbers
+
+- **3.8× smaller:** a full session (diagnosis, one AI rewrite, one question answered) sent 3.8 KB of OpenUI Lang patches. Re-sending each screen as JSON would have been 14.3 KB.
+- **A tap is a ~130 B to 1 KB patch** instead of a whole 2–3 KB screen, merged statement by statement as it streams.
+- **0 ms to first screen** (on-device writer), then the AI rewrite lands in about 8 s on a free model.
+- **Real hardware tested:** a Zinox Elite on Windows (10 sudden shutdowns and 104 throttling events found, live link streaming).
+
 ## How it works
 
-1. **Scan.** In PowerShell on a Windows laptop:
+1. **Scan.** Windows (PowerShell) or macOS (Terminal):
    ```powershell
    irm https://<your-deployment>/scan.ps1 | iex
    ```
+   ```bash
+   curl -fsSL https://<your-deployment>/scan.sh | bash
+   ```
+   On a Mac it reads battery health and cycle count, CPU, memory, disk, login items and the **cause of every
+   shutdown in the last 14 days** from the unified log (heat, battery fault, crash), with no sudo.
    The scanner is read-only and needs no admin rights. It reads:
    - CPU load and temperature
    - Battery design vs full-charge capacity and cycle count (`powercfg /batteryreport`)
@@ -49,9 +61,12 @@ Once you've fixed it, you scan again and the numbers prove it worked: **96°C �
    **Fix steps tick themselves when the readings confirm them** (for example, closing Chrome, switching the
    power plan, plugging in the charger), and "Scan again" re-scans through the link without opening a new tab.
    The sample machines get a simulated feed that responds to the steps you tick.
-7. **Instant screens, AI rewrite.** Every screen and patch appears instantly from the on-device writer. The model
+7. **Ask Stetho.** Type any question ("Can I leave it charging overnight?") and the AI answers by **composing a
+   new section of the screen**: an `Answer` with a verdict, plus whatever fits (a `Checklist` against your readings,
+   `Options` with rough costs, a `FixPlan`, a warning). The answer is an OpenUI Lang patch, not a chat message.
+8. **Instant screens, AI rewrite.** Every screen and patch appears instantly from the on-device writer. The model
    then rewrites it for this person in the background, as an OpenUI Lang patch that merges statement by statement.
-8. **Re-scan.** Run the same command again. Stetho compares the new scan with the first one and writes the `BeforeAfter` screen.
+9. **Re-scan.** Run the same command again. Stetho compares the new scan with the first one and writes the `BeforeAfter` screen.
 
 The deterministic writer (`lib/fallback.ts`) writes the same OpenUI Lang the model would. It's used when no key is set,
 as the reference the model improves on, and as a safety net: if the model's output doesn't parse, the client swaps in
@@ -99,7 +114,8 @@ lib/analyze.ts               scan → vitals, ranked causes, ruled-out causes
 lib/fallback.ts              deterministic OpenUI Lang writer (screens + patches)
 lib/fixes.ts                 fix steps per cause, beginner and expert wording
 lib/monid.ts                 Monid discover → inspect → run → normalize
-lib/scanner-script.ts        the PowerShell scanner
+lib/scanner-script.ts        the Windows (PowerShell) scanner
+lib/scanner-mac.ts           the macOS (bash) scanner
 ```
 
 MIT licensed.
