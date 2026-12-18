@@ -4,7 +4,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Checks the model connection without revealing any key. */
-export async function GET() {
+export async function GET(req: Request) {
   const cfg = llmConfig();
   const out: Record<string, unknown> = {
     provider: cfg.provider,
@@ -14,6 +14,16 @@ export async function GET() {
     hasMonidKey: !!process.env.MONID_API_KEY,
   };
   if (!cfg.apiKey) return Response.json({ ...out, ok: false, note: "No model key: using the built-in writer" });
+  const url = new URL(req.url);
+  if (url.searchParams.has("raw")) {
+    const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: cfg.model, stream: url.searchParams.get("raw") !== "nostream", messages: [{ role: "user", content: "Say hi" }] }),
+    });
+    const body = await res.text();
+    return Response.json({ ...out, status: res.status, raw: body.replace(/Bearer\s+\S+/g, "Bearer ***").slice(0, 1500) });
+  }
   const t0 = Date.now();
   try {
     let text = "";
