@@ -33,6 +33,8 @@ export interface Scan {
     fullMWh?: number;
     healthPct?: number;
     cycles?: number;
+    /** firmware reported no wear data (e.g. 0 cycles and 100% health) */
+    wearUnknown?: boolean;
   };
   thermal?: { maxC?: number | null; zonesC?: number[]; source?: string };
   cpu?: { loadPct?: number };
@@ -107,6 +109,12 @@ export function normalizeScan(s: Scan): Scan {
     b.percent = num(b.percent);
     if (b.healthPct == null && b.designMWh && b.fullMWh) {
       b.healthPct = Math.round((b.fullMWh / b.designMWh) * 100);
+    }
+    // Many laptops report 0 cycles and full = design: that's missing data, not a new battery.
+    if ((b.cycles === 0 && (b.healthPct ?? 100) >= 99) || (b.healthPct != null && b.healthPct > 105)) {
+      b.wearUnknown = true;
+      b.healthPct = undefined;
+      b.cycles = undefined;
     }
   }
   if (s.thermal) {

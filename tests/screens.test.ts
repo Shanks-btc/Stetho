@@ -8,6 +8,7 @@ import { SAMPLES } from "../lib/samples";
 import type { StethoEvent } from "../lib/events";
 import { completePrefix } from "../lib/stream";
 import { normalize } from "../lib/monid";
+import { normalizeScan } from "../lib/scan";
 
 test("analyzer ranks the right cause for each sample", () => {
   const expected: Record<string, string> = { hot: "overheating", battery: "battery", slow: "memory" };
@@ -55,4 +56,13 @@ test("Monid output normalizes common shapes", () => {
   const items = normalize({ items: [{ title: "Battery 45Wh", price: { value: 39.99, currency: "USD" }, url: "https://x", stars: 4.5 }] });
   assert.equal(items[0].price, "$39.99");
   assert.equal(items[0].rating, "4.5★");
+});
+
+test("missing battery wear data is never treated as a healthy battery", () => {
+  const s = structuredClone(SAMPLES[0].before);
+  s.battery = { present: true, percent: 100, charging: true, designMWh: 40000, fullMWh: 40000, cycles: 0 };
+  const a = analyze(normalizeScan(s), "Shuts down around 30% battery");
+  const bat = a.causes.find((c) => c.id === "battery");
+  assert.ok(bat && !bat.ruledOut, "battery stays a possible cause");
+  assert.equal(a.vitals.find((v) => v.key === "battery")?.value, "n/a");
 });

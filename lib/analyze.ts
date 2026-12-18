@@ -73,7 +73,9 @@ export function analyze(scan: Scan, complaint = ""): Analysis {
         }
       : { key: "temp", label: "CPU temperature", value: "n/a", status: "unknown", detail: "Windows hides this sensor without admin" },
   );
-  if (b.present !== false && (b.healthPct != null || b.percent != null)) {
+  if (b.present !== false && b.wearUnknown) {
+    vitals.push({ key: "battery", label: "Battery health", value: "n/a", status: "unknown", detail: "This laptop doesn't report battery wear" });
+  } else if (b.present !== false && (b.healthPct != null || b.percent != null)) {
     vitals.push({
       key: "battery",
       label: "Battery health",
@@ -139,6 +141,10 @@ export function analyze(scan: Scan, complaint = ""): Analysis {
   if (b.cycles != null && b.cycles >= 500) {
     raw.battery.s += b.cycles >= 800 ? 20 : 10;
     raw.battery.evidence.push(`${b.cycles} charge cycles (most batteries are rated ~500)`);
+  }
+  if (b.wearUnknown && (symptom === "battery" || symptom === "shutdown")) {
+    raw.battery.s += symptom === "battery" ? 30 : 10;
+    raw.battery.evidence.push("This laptop doesn't report battery wear, so Stetho can't rule it out");
   }
   const onBatteryCrash = ev.recent?.some((e) => e.id === 41 && /battery/i.test(e.message));
   if (onBatteryCrash) {
