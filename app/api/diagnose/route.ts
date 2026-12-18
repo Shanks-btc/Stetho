@@ -21,6 +21,8 @@ interface Body {
   fixCause?: string;
   /** force the deterministic writer (demo/testing) */
   offline?: boolean;
+  /** improve an already-rendered screen: reply is a patch, never a replacement */
+  refine?: boolean;
 }
 
 /**
@@ -38,9 +40,12 @@ export async function POST(req: Request) {
   const edit = !!(body.program && body.event);
   const ctx: PatchContext = { scan, complaint, mode, before, phase: body.phase, fixCause: body.fixCause };
 
-  const fallbackText = edit ? patchFor(body.event!, ctx) : initialScreen(scan, complaint, mode);
   const { apiKey } = llmConfig();
   const useModel = !!apiKey && !body.offline && process.env.STETHO_OFFLINE !== "1";
+
+  if (body.refine) return refine(req, body, scan, before, complaint, mode, useModel);
+
+  const fallbackText = edit ? patchFor(body.event!, ctx) : initialScreen(scan, complaint, mode);
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
@@ -127,4 +132,63 @@ async function streamSlowly(text: string, send: (t: string) => void) {
       await new Promise((r) => setTimeout(r, 14));
     }
   }
+}
+
+/**
+ * Refine: the client already shows a valid screen (written instantly on the device).
+ * The model rewrites it for this user and moment and replies with a patch.
+ * If the model fails, the reply is simply empty and the instant screen stays.
+ */
+async function refine(req: Request, body: Body, scan: Scan, before: Scan | undefined, complaint: string, mode: Mode, useModel: boolean) {
+  const headers = {
+    "Content-Type": "text/plain; charset=utf-8",
+    "Cache-Control": "no-cache, no-transform",
+    "X-Stetho-Writer": useModel ? `${llmConfig().provider}:${currentModelName()}` : "none",
+  };
+  if (!useModel || !body.program) return new Response("", { headers });
+  const analysis = analyze(scan, complaint);
+  const user = [
+    `CURRENT SCREEN (valid, already shown to the user, every number is correct):\n${body.program}`,
+    body.event ? `WHAT JUST HAPPENED: ${describeEvent(body.event)}` : "WHAT JUST HAPPENED: the first diagnosis screen was shown.",
+    body.event?.type === "rescan" && before ? `COMPARISON ROWS: ${JSON.stringify(compare(before, scan))}` : "",
+    `USER COMPLAINT: ${complaint || "(none)"}`,
+    `SCAN: ${JSON.stringify(compactScan(scan))}`,
+    `ANALYSIS: ${analysisBrief(analysis)}`,
+    [
+      "Improve this screen for this specific person and moment. Reply with a PATCH: only statements you change.",
+      "Make the wording specific to their complaint and their readings (name their apps, their numbers, their situation).",
+      "Keep every number, likelihood, step id, statement name and the root structure unless the event requires a change.",
+      "Do not touch parts, liveNote, or Query statements. 2 to 5 statements is ideal.",
+    ].join(" "),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      let raw = "";
+      let sent = "";
+      try {
+        for await (const chunk of streamChat(
+          [
+            { role: "system", content: systemPrompt({ edit: true, mode }) },
+            { role: "user", content: user },
+          ],
+          req.signal,
+        )) {
+          raw += chunk;
+          const clean = cleanProgram(raw.replace(/`{1,2}$/, ""));
+          if (clean.startsWith(sent) && clean.length > sent.length) {
+            controller.enqueue(encoder.encode(clean.slice(sent.length)));
+            sent = clean;
+          }
+        }
+      } catch (err) {
+        console.error("[refine] model failed:", err);
+      }
+      controller.close();
+    },
+  });
+  return new Response(stream, { headers });
 }

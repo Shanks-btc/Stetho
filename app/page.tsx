@@ -1,10 +1,14 @@
 "use client";
 
 import { HostContext, stethoLibrary, type StethoHost } from "@/components/stetho-library";
+import { ScannerRing, Trace, toneFor } from "@/components/visuals";
 import type { Mode, StethoEvent } from "@/lib/events";
+import { initialScreen, patchFor } from "@/lib/fallback";
+import { FIXES } from "@/lib/fixes";
+import { fetchLive, fetchLiveScan, simulate, verifyStep, vitalsFromScan, type LiveVitals } from "@/lib/live";
 import { SAMPLES, type Sample } from "@/lib/samples";
-import { decodeScan, type Scan } from "@/lib/scan";
-import { completePrefix, formatBytes, resolveReplace } from "@/lib/stream";
+import { decodeScan, normalizeScan, type Scan } from "@/lib/scan";
+import { completePrefix, formatBytes } from "@/lib/stream";
 import { mergeStatements } from "@openuidev/lang-core";
 import { createParser, Renderer, type ActionEvent } from "@openuidev/react-lang";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -19,19 +23,19 @@ interface Session {
   program: string;
   phase: Phase;
   fixCause?: string;
-  sampleId?: string;
 }
 
 interface Update {
   label: string;
   bytes: number;
-  full: number;
-  json: number;
+  source: "instant" | "ai" | "live";
   ms: number;
 }
 
-const STORE_KEY = "stetho.session.v1";
+const STORE_KEY = "stetho.session.v2";
 const parser = createParser(stethoLibrary.toJSONSchema(), stethoLibrary.root);
+const enc = new TextEncoder();
+const size = (s: string) => enc.encode(s).length;
 
 function jsonSize(program: string) {
   try {
@@ -39,6 +43,16 @@ function jsonSize(program: string) {
     return r.root ? JSON.stringify(r.root).length : 0;
   } catch {
     return 0;
+  }
+}
+/** A merged program is safe to show if it still has a root and no unknown components. */
+function safe(program: string) {
+  try {
+    const r = parser.parse(program);
+    const errs = r.meta?.errors ?? [];
+    return !!r.root && !errs.some((e) => e.code === "unknown-component" || e.code === "no-root");
+  } catch {
+    return false;
   }
 }
 
@@ -59,107 +73,194 @@ function saveSession(s: Session | null) {
   }
 }
 
+function BrandMark() {
+  return (
+    <svg className="brand-mark" viewBox="0 0 26 26" aria-hidden>
+      <circle cx="13" cy="13" r="11.5" />
+      <path d="M5 13.5 H9.5 L11.5 8.5 L14.5 18 L16.5 11.5 L17.8 13.5 H21" />
+    </svg>
+  );
+}
+
 export default function Home() {
-  const [origin, setOrigin] = useState("https://stetho.vercel.app");
+  const [origin, setOrigin] = useState("https://stetho-delta.vercel.app");
   const [mode, setMode] = useState<Mode>("beginner");
   const [scan, setScan] = useState<Scan | null>(null);
   const [before, setBefore] = useState<Scan | undefined>();
   const [sample, setSample] = useState<Sample | null>(null);
   const [complaint, setComplaint] = useState("");
   const [program, setProgram] = useState("");
-  const [live, setLive] = useState(""); // what the Renderer shows
-  const [streaming, setStreaming] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState<Phase>("diagnosis");
   const [fixCause, setFixCause] = useState<string | undefined>();
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [doneSteps, setDoneSteps] = useState<Record<string, boolean>>({});
+  const [verified, setVerified] = useState<Record<string, string>>({});
   const [updates, setUpdates] = useState<Update[]>([]);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [writer, setWriter] = useState("");
   const [error, setError] = useState("");
   const [pasteMode, setPasteMode] = useState(false);
   const [pasteText, setPasteText] = useState("");
   const [showRescan, setShowRescan] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
-  const stateRef = useRef({ program, scan, before, complaint, mode, phase, fixCause, sample });
-  stateRef.current = { program, scan, before, complaint, mode, phase, fixCause, sample };
+  const [hist, setHist] = useState<LiveVitals[]>([]);
+  const [liveState, setLiveState] = useState<"off" | "real" | "sim" | "lost">("off");
+  const liveBase = useRef<LiveVitals | null>(null);
+  const aiAbort = useRef<AbortController | null>(null);
+
+  const st = useRef({ program, scan, before, complaint, mode, phase, fixCause, sample });
+  st.current = { program, scan, before, complaint, mode, phase, fixCause, sample };
 
   const command = `irm ${origin}/scan.ps1 | iex`;
+  const hasScreen = !!program;
 
-  // ── streaming core ────────────────────────────────────────────────────────
-  const request = useCallback(
-    async (opts: { event?: StethoEvent; label: string; scanOverride?: Scan; beforeOverride?: Scan; modeOverride?: Mode }) => {
-      const st = stateRef.current;
-      const useScan = opts.scanOverride ?? st.scan;
-      if (!useScan) return "";
-      abortRef.current?.abort();
+  // ── program updates ───────────────────────────────────────────────────────
+  const commit = useCallback((next: string) => {
+    st.current.program = next;
+    setProgram(next);
+  }, []);
+
+  const log = useCallback((u: Update) => setUpdates((x) => [...x.slice(-9), u]), []);
+
+  /** Ask the model to improve the current screen. Streams a patch; each finished statement merges at once. */
+  const refine = useCallback(
+    async (event?: StethoEvent, modeOverride?: Mode) => {
+      const s = st.current;
+      if (!s.scan || !s.program) return;
+      aiAbort.current?.abort();
       const ac = new AbortController();
-      abortRef.current = ac;
-      const isEdit = !!opts.event && !!st.program;
-      const base = isEdit ? st.program : "";
-      setBusy(true);
-      setStreaming(!isEdit);
-      setError("");
-      if (!isEdit) setLive("");
+      aiAbort.current = ac;
+      setAiBusy(true);
       const t0 = performance.now();
       let text = "";
+      let applied = "";
       try {
         const res = await fetch("/api/diagnose", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           signal: ac.signal,
           body: JSON.stringify({
-            scan: useScan,
-            before: opts.beforeOverride ?? st.before,
-            complaint: st.complaint,
-            mode: opts.modeOverride ?? st.mode,
-            program: isEdit ? base : undefined,
-            event: isEdit ? opts.event : undefined,
-            phase: st.phase,
-            fixCause: st.fixCause,
+            refine: true,
+            scan: s.scan,
+            before: s.before,
+            complaint: s.complaint,
+            mode: modeOverride ?? s.mode,
+            program: s.program,
+            event,
+            phase: s.phase,
+            fixCause: s.fixCause,
           }),
         });
-        if (!res.ok || !res.body) throw new Error(`Server said ${res.status}`);
         setWriter(res.headers.get("X-Stetho-Writer") ?? "");
+        if (!res.ok || !res.body) return;
         const reader = res.body.getReader();
         const dec = new TextDecoder();
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
           text += dec.decode(value, { stream: true });
-          const usable = resolveReplace(text);
-          if (isEdit) {
-            const ready = completePrefix(usable);
-            if (ready.trim()) setLive(mergeStatements(base, ready));
-          } else {
-            setLive(usable);
+          const ready = completePrefix(text);
+          if (ready.length > applied.length) {
+            const fresh = ready.slice(applied.length);
+            applied = ready;
+            const next = mergeStatements(st.current.program, fresh);
+            if (safe(next)) commit(next);
           }
         }
-        const finalPatch = resolveReplace(text);
-        const merged = isEdit ? mergeStatements(base, finalPatch) : finalPatch;
-        setProgram(merged);
-        setLive(merged);
-        setUpdates((u) => [
-          ...u.slice(-7),
-          { label: opts.label, bytes: new TextEncoder().encode(finalPatch).length, full: new TextEncoder().encode(merged).length, json: jsonSize(merged), ms: Math.round(performance.now() - t0) },
-        ]);
-        return merged;
-      } catch (e) {
-        if ((e as Error).name !== "AbortError") setError((e as Error).message || "Something went wrong");
-        return "";
+        const rest = text.slice(applied.length);
+        if (rest.trim()) {
+          const next = mergeStatements(st.current.program, rest);
+          if (safe(next)) commit(next);
+        }
+        if (text.trim()) log({ label: "AI rewrite", bytes: size(text), source: "ai", ms: Math.round(performance.now() - t0) });
+      } catch {
+        /* aborted or offline: the instant screen stays */
       } finally {
-        setBusy(false);
-        setStreaming(false);
+        if (aiAbort.current === ac) setAiBusy(false);
       }
     },
-    [],
+    [commit, log],
   );
 
-  // persist session after each finished update
+  /** Instant: the on-device writer produces the screen or patch now; the AI improves it after. */
+  const applyLocal = useCallback(
+    (label: string, text: string, isFull: boolean) => {
+      const t0 = performance.now();
+      const next = isFull ? text : mergeStatements(st.current.program, text);
+      commit(next);
+      log({ label, bytes: size(text), source: "instant", ms: Math.max(1, Math.round(performance.now() - t0)) });
+    },
+    [commit, log],
+  );
+
+  const ctx = () => {
+    const s = st.current;
+    return { scan: s.scan!, before: s.before, complaint: s.complaint, mode: s.mode, phase: s.phase, fixCause: s.fixCause };
+  };
+
+  const startDiagnosis = useCallback(
+    (sc: Scan, comp: string) => {
+      aiAbort.current?.abort();
+      st.current = { ...st.current, scan: sc, complaint: comp, phase: "diagnosis", program: "" };
+      setPhase("diagnosis");
+      setAnswers({});
+      setDoneSteps({});
+      setVerified({});
+      setUpdates([]);
+      setBusy(true);
+      // a short "listening" beat, then the screen appears
+      setTimeout(() => {
+        applyLocal("first screen", initialScreen(sc, comp, st.current.mode), true);
+        setBusy(false);
+        void refine();
+      }, 650);
+    },
+    [applyLocal, refine],
+  );
+
+  const runEvent = useCallback(
+    (event: StethoEvent, label: string) => {
+      if (!st.current.scan) return;
+      aiAbort.current?.abort();
+      if (event.type === "startFix") {
+        st.current = { ...st.current, phase: "fix", fixCause: event.cause };
+        setPhase("fix");
+        setFixCause(event.cause);
+        setDoneSteps({});
+        setVerified({});
+        liveBase.current = hist[hist.length - 1] ?? (st.current.scan ? vitalsFromScan(st.current.scan) : null);
+      }
+      if (event.type === "escalate") {
+        st.current = { ...st.current, phase: "handoff" };
+        setPhase("handoff");
+      }
+      if (event.type === "rescan") {
+        st.current = { ...st.current, phase: "done" };
+        setPhase("done");
+      }
+      const patch = patchFor(event, { ...ctx(), phase: st.current.phase });
+      if (patch.trim()) applyLocal(label, patch, false);
+      if (event.type !== "stepsDone") void refine(event);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [applyLocal, refine, hist],
+  );
+
+  const doRescan = useCallback(
+    (fresh: Scan, prev: Scan) => {
+      setBefore(prev);
+      setScan(fresh);
+      st.current = { ...st.current, before: prev, scan: fresh };
+      runEvent({ type: "rescan" }, "re-scan");
+    },
+    [runEvent],
+  );
+
+  // persist session
   useEffect(() => {
-    if (!scan || !program || busy) return;
-    saveSession({ scan, before, complaint, mode, program, phase, fixCause, sampleId: sample?.id });
-  }, [scan, before, complaint, mode, program, phase, fixCause, sample, busy]);
+    if (!scan || !program || sample) return;
+    saveSession({ scan, before, complaint, mode, program, phase, fixCause });
+  }, [scan, before, complaint, mode, program, phase, fixCause, sample]);
 
   // ── arriving from the scanner (#scan=...) ────────────────────────────────
   useEffect(() => {
@@ -178,85 +279,145 @@ export default function Home() {
     try {
       const fresh = await decodeScan(payload);
       const prev = loadSession();
-      if (prev && prev.program && (prev.phase === "fix" || prev.phase === "diagnosis") && prev.scan?.ts !== fresh.ts && !prev.sampleId) {
-        // second scan after a fix: the re-scan moment
+      if (prev && prev.program && prev.phase === "fix" && prev.scan?.ts !== fresh.ts) {
         setMode(prev.mode);
         setComplaint(prev.complaint);
         setProgram(prev.program);
-        setLive(prev.program);
-        setPhase(prev.phase);
         setFixCause(prev.fixCause);
-        setBefore(prev.scan);
-        setScan(fresh);
-        stateRef.current = { ...stateRef.current, program: prev.program, complaint: prev.complaint, mode: prev.mode, phase: prev.phase };
-        const out = await request({ event: { type: "rescan" }, label: "re-scan", scanOverride: fresh, beforeOverride: prev.scan });
-        if (out) setPhase("done");
+        setPhase("fix");
+        st.current = { ...st.current, program: prev.program, complaint: prev.complaint, mode: prev.mode, phase: "fix", fixCause: prev.fixCause, scan: prev.scan };
+        setScan(prev.scan);
+        setTimeout(() => doRescan(fresh, prev.scan), 50);
         return;
       }
-      setScan(fresh);
       setSample(null);
+      setScan(fresh);
       setProgram("");
-      setLive("");
+      setHist([vitalsFromScan(fresh)]);
     } catch {
       setError("That scan couldn't be read. Run the scanner again.");
     }
   }
 
-  // ── actions from the screen ──────────────────────────────────────────────
-  const runEvent = useCallback(
-    async (event: StethoEvent, label: string) => {
-      const out = await request({ event, label });
-      if (!out) return;
-      if (event.type === "startFix") {
-        setPhase("fix");
-        setFixCause(event.cause);
-        setDoneSteps({});
-      }
-      if (event.type === "escalate") setPhase("handoff");
-    },
-    [request],
-  );
+  // ── Live Mode: real link or simulated feed ───────────────────────────────
+  useEffect(() => {
+    if (!scan) return;
+    let stop = false;
+    const link = scan.live;
+    if (link && !sample) {
+      setLiveState("real");
+      let fails = 0;
+      const tick = async () => {
+        if (stop) return;
+        try {
+          const v = await fetchLive(link);
+          fails = 0;
+          setLiveState("real");
+          setHist((h) => [...h.slice(-59), v]);
+        } catch {
+          fails++;
+          if (fails >= 3) setLiveState("lost");
+        }
+        if (!stop) setTimeout(tick, 2000);
+      };
+      void tick();
+      return () => {
+        stop = true;
+      };
+    }
+    if (sample) {
+      setLiveState("sim");
+      const iv = setInterval(() => {
+        const s = st.current;
+        const steps = s.fixCause && s.fixCause in FIXES ? FIXES[s.fixCause as keyof typeof FIXES].length : 5;
+        const progress = s.phase === "done" ? 1 : s.phase === "fix" ? doneRef.current / steps : 0;
+        setHist((h) => [...h.slice(-59), simulate(sample.before, sample.after, progress, performance.now())]);
+      }, 1200);
+      return () => clearInterval(iv);
+    }
+    setLiveState("off");
+  }, [scan?.ts, sample]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const doneRef = useRef(0);
+  doneRef.current = Object.keys({ ...Object.fromEntries(Object.entries(doneSteps).filter(([, v]) => v)), ...verified }).length;
+
+  // verify steps from live readings
+  useEffect(() => {
+    if (phase !== "fix" || !fixCause || !liveBase.current || hist.length < 2) return;
+    const now = hist[hist.length - 1];
+    const ids = (fixCause in FIXES ? FIXES[fixCause as keyof typeof FIXES] : []).map((s) => s.id);
+    for (const id of ids) {
+      if (verified[id] || doneSteps[id]) continue;
+      const why = verifyStep(id, liveBase.current, now);
+      if (why) {
+        setVerified((v) => ({ ...v, [id]: why }));
+        const note = `liveNote = Callout(${JSON.stringify(`Live reading confirmed a step: ${why}.`)}, "success")\n`;
+        const rootLine = st.current.program.split("\n").find((l) => /^root\s*=/.test(l)) ?? "";
+        if (/\bliveNote\b/.test(rootLine)) applyLiveNote(note);
+        break;
+      }
+    }
+  }, [hist]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function applyLiveNote(note: string) {
+    commit(mergeStatements(st.current.program, note));
+    log({ label: "live note", bytes: size(note), source: "live", ms: 1 });
+  }
+
+  // ── actions from the screen ──────────────────────────────────────────────
   const onAction = useCallback(
     (e: ActionEvent) => {
       const type = e.type as string;
       const params = (e.params ?? {}) as Record<string, unknown>;
-      if (type === "StartFix") void runEvent({ type: "startFix", cause: String(params.cause ?? "") }, "start fix");
-      else if (type === "Escalate") void runEvent({ type: "escalate" }, "technician");
-      else if (type === "Rescan") {
-        const s = stateRef.current.sample;
-        if (s) {
-          setBefore(s.before);
-          setScan(s.after);
-          void request({ event: { type: "rescan" }, label: "re-scan", scanOverride: s.after, beforeOverride: s.before }).then((o) => o && setPhase("done"));
-        } else setShowRescan(true);
-      } else if (type === "open_url") {
+      if (type === "StartFix") runEvent({ type: "startFix", cause: String(params.cause ?? "") }, "start fix");
+      else if (type === "Escalate") runEvent({ type: "escalate" }, "technician");
+      else if (type === "Rescan") void rescan();
+      else if (type === "open_url") {
         const url = String(params.url ?? "");
         if (/^https?:\/\//.test(url)) window.open(url, "_blank", "noopener");
       } else if (type === "continue_conversation") {
         const msg = e.humanFriendlyMessage ?? "";
         if (/something else|start over|new diagnosis/i.test(msg)) reset();
-        else void runEvent({ type: "say", text: msg }, "tap");
+        else runEvent({ type: "say", text: msg }, "tap");
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [runEvent, request],
+    [runEvent],
   );
+
+  async function rescan() {
+    const s = st.current;
+    if (!s.scan) return;
+    if (s.sample) return doRescan(s.sample.after, s.sample.before);
+    if (s.scan.live) {
+      try {
+        setBusy(true);
+        const fresh = normalizeScan(await fetchLiveScan(s.scan.live));
+        fresh.live = s.scan.live;
+        setBusy(false);
+        return doRescan(fresh, s.scan);
+      } catch {
+        setBusy(false);
+      }
+    }
+    setShowRescan(true);
+  }
 
   const host: StethoHost = useMemo(
     () => ({
       busy,
       mode,
       answers,
+      verified,
       answer: (id, question, option) => {
         setAnswers((a) => ({ ...a, [id]: option }));
-        void runEvent({ type: "answer", id, question, answer: option }, `answer: ${option}`);
+        runEvent({ type: "answer", id, question, answer: option }, `answer`);
       },
       doneSteps,
       toggleStep: (id) => setDoneSteps((d) => ({ ...d, [id]: !d[id] })),
-      allStepsDone: (ids) => void runEvent({ type: "stepsDone", steps: ids }, "all steps done"),
+      allStepsDone: (ids) => runEvent({ type: "stepsDone", steps: ids }, "all steps done"),
     }),
-    [busy, mode, answers, doneSteps, runEvent],
+    [busy, mode, answers, doneSteps, verified, runEvent],
   );
 
   const toolProvider = useMemo(
@@ -274,31 +435,29 @@ export default function Home() {
     setSample(s);
     setScan(s.before);
     setComplaint(s.complaint);
-    stateRef.current = { ...stateRef.current, scan: s.before, complaint: s.complaint, program: "", sample: s };
-    void request({ label: "first screen", scanOverride: s.before });
-  }
-
-  function diagnose() {
-    setPhase("diagnosis");
-    setAnswers({});
-    setDoneSteps({});
-    void request({ label: "first screen" });
+    setHist([vitalsFromScan(s.before)]);
+    st.current = { ...st.current, sample: s, before: undefined };
+    startDiagnosis(s.before, s.complaint);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function reset(clearScan = true) {
-    abortRef.current?.abort();
+    aiAbort.current?.abort();
     setProgram("");
-    setLive("");
+    st.current.program = "";
     setPhase("diagnosis");
     setFixCause(undefined);
     setAnswers({});
     setDoneSteps({});
+    setVerified({});
     setUpdates([]);
     setBefore(undefined);
+    liveBase.current = null;
     if (clearScan) {
       setScan(null);
       setSample(null);
       setComplaint("");
+      setHist([]);
       saveSession(null);
     }
   }
@@ -306,207 +465,349 @@ export default function Home() {
   function switchMode(next: Mode) {
     if (next === mode) return;
     setMode(next);
-    stateRef.current = { ...stateRef.current, mode: next };
-    if (program && !busy) void request({ event: { type: "mode", mode: next }, label: `${next} mode`, modeOverride: next });
+    st.current = { ...st.current, mode: next };
+    if (st.current.program) runEvent({ type: "mode", mode: next }, `${next} mode`);
   }
 
-  const last = updates[updates.length - 1];
-  const hasScreen = !!live;
+  const device = scan ? [scan.device?.manufacturer, scan.device?.model].filter(Boolean).join(" ") || "Your laptop" : "";
+  const lastAi = [...updates].reverse().find((u) => u.source === "ai");
+  const lastSmall = [...updates].reverse().find((u) => u.label !== "first screen");
+  const latest = hist[hist.length - 1];
+  const first = hist[0];
 
   return (
     <HostContext.Provider value={host}>
-      <div className="app">
-        <nav className="top">
-          <button className="brand" onClick={() => reset()}>
-            <svg viewBox="0 0 40 24" aria-hidden>
-              <path d="M0 12 H12 L16 3 L21 21 L25 8 L28 12 H40" />
-            </svg>
-            Stetho
-          </button>
-          <div className="seg" role="group" aria-label="Explanation level">
-            <button className={mode === "beginner" ? "on" : ""} onClick={() => switchMode("beginner")}>
-              Beginner
-            </button>
-            <button className={mode === "expert" ? "on" : ""} onClick={() => switchMode("expert")}>
-              Expert
-            </button>
-          </div>
-        </nav>
-
-        {!scan && !hasScreen && (
-          <main className="landing">
-            <section className="hero">
-              <div className="eyebrow">AI laptop diagnosis · built with OpenUI</div>
+      {/* ───────────── landing ───────────── */}
+      {!scan && (
+        <>
+          <section className="hero">
+            <nav className="nav dark">
+              <div className="nav-in" style={{ padding: "0 36px" }}>
+                <button className="brand" onClick={() => reset()}>
+                  <BrandMark /> Stetho
+                </button>
+                <div className="nav-links">
+                  <a href="#how">How it works</a>
+                  <a href="#cases">Try a machine</a>
+                  <a href="#why">Why a screen</a>
+                  <a href="https://github.com/Shanks-btc/Stetho" target="_blank" rel="noreferrer">
+                    GitHub
+                  </a>
+                </div>
+              </div>
+            </nav>
+            <ScannerRing reading="LISTENING · 96°C · 6 SHUTDOWNS" />
+            <div className="hero-grid">
               <h1>
-                Your laptop tells the AI what's wrong.
+                Every symptom
                 <br />
-                <span>The AI builds the repair screen.</span>
+                has a reading.
+                <br />
+                <span>Stetho finds it.</span>
               </h1>
-              <p className="lede">
-                Stetho reads your laptop's real sensors and logs (temperature, battery wear, memory, crash events), then answers with a
-                screen, not a wall of text: live readings, ranked causes, one-tap questions and a fix plan you can tick off. Fix it, scan
-                again, and watch the numbers prove it.
-              </p>
-
-              <div className="steps3">
-                <div>
-                  <b>1</b> Open <kbd>PowerShell</kbd> on your Windows laptop
-                </div>
-                <div>
-                  <b>2</b> Paste this and press Enter
-                </div>
-                <div>
-                  <b>3</b> Stetho opens with your scan
-                </div>
-              </div>
-              <div className="command">
-                <code>{command}</code>
-                <button onClick={() => void navigator.clipboard?.writeText(command)}>Copy</button>
-              </div>
-              <p className="fine">
-                Read-only, no admin, nothing installed. Your scan travels in the link's <code>#hash</code>, which browsers never send to a
-                server, until you press Diagnose. <a href="/scan.ps1" target="_blank">Read the script</a>.
-              </p>
-              {pasteMode && (
-                <div className="paste">
-                  <textarea value={pasteText} onChange={(e) => setPasteText(e.target.value)} placeholder="Paste the scan the scanner copied…" />
-                  <button className="btn primary" onClick={() => void receiveScan(pasteText)}>
-                    Load scan
+              <div className="hero-side">
+                <p>
+                  Stetho reads your laptop's real sensors and logs (heat, battery wear, memory, crash events) and answers with a repair
+                  screen, not a wall of text. Fix it while the readings move live, then scan again to prove it worked.
+                </p>
+                <div className="hero-cmd">
+                  <code>{command}</code>
+                  <button className="mini-btn" onClick={() => void navigator.clipboard?.writeText(command)}>
+                    Copy
                   </button>
                 </div>
-              )}
-            </section>
-
-            <section className="samples">
-              <h2>No Windows laptop handy? Try a sample machine</h2>
-              <div className="sample-grid">
-                {SAMPLES.map((s) => (
-                  <button key={s.id} className="sample" onClick={() => startSample(s)}>
-                    <span className="sample-label">{s.label}</span>
-                    <span className="sample-blurb">{s.blurb}</span>
-                    <span className="sample-quote">“{s.complaint}”</span>
-                  </button>
-                ))}
-              </div>
-            </section>
-
-            <section className="vs">
-              <div className="vs-col">
-                <div className="vs-tag">Typical AI chat</div>
-                <p>
-                  “There could be several reasons why your laptop shuts down: overheating, battery problems, power settings, driver issues,
-                  malware or hardware faults. First, try checking…” <em>(600 more words, 9 possible causes)</em>
-                </p>
-              </div>
-              <div className="vs-col on">
-                <div className="vs-tag">Stetho</div>
-                <p>
-                  Reads <b>96°C</b> and <b>23 throttling events</b> from your laptop, shows <b>Overheating 81%</b>, asks one question, and gives
-                  you 5 steps to tick off. Then it re-scans: <b>96°C → 61°C ✓</b>
-                </p>
-              </div>
-            </section>
-          </main>
-        )}
-
-        {scan && !hasScreen && !busy && (
-          <main className="ready">
-            <div className="card ready-card">
-              <div className="kicker">Scan received</div>
-              <h2>
-                {[scan.device?.manufacturer, scan.device?.model].filter(Boolean).join(" ") || "Your laptop"}
-              </h2>
-              <div className="ready-facts">
-                {scan.thermal?.maxC != null && <span>{scan.thermal.maxC}°C</span>}
-                {scan.battery?.healthPct != null && <span>Battery {scan.battery.healthPct}%</span>}
-                {scan.memory?.usedPct != null && <span>RAM {scan.memory.usedPct}%</span>}
-                {scan.disks?.[0] && <span>{scan.disks[0].freePct}% free</span>}
-                <span>{scan.events?.kernelPower41_14d ?? 0} sudden shutdowns</span>
-              </div>
-              <label htmlFor="complaint">What's the problem? (optional, helps Stetho focus)</label>
-              <textarea
-                id="complaint"
-                value={complaint}
-                onChange={(e) => setComplaint(e.target.value)}
-                placeholder="e.g. It shuts down during video calls"
-              />
-              <div className="actions">
-                <button className="btn primary" onClick={diagnose}>
-                  Diagnose my laptop
-                </button>
-                <button className="btn ghost" onClick={() => reset()}>
-                  Cancel
-                </button>
+                <div className="hero-actions">
+                  <a className="btn light" href="#cases">
+                    Try a sample machine <span aria-hidden>↓</span>
+                  </a>
+                  <a className="btn glass" href="/scan.ps1" target="_blank">
+                    Read the scanner
+                  </a>
+                </div>
+                {pasteMode && (
+                  <div className="paste">
+                    <textarea value={pasteText} onChange={(e) => setPasteText(e.target.value)} placeholder="Paste the scan the scanner copied…" />
+                    <button className="btn light" onClick={() => void receiveScan(pasteText)}>
+                      Load
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
-          </main>
-        )}
+            <div className="hero-strip">
+              <span className="mono-label">Windows · PowerShell · read-only · no admin</span>
+              <span className="mono-label">Thermal · Battery · Memory · Storage · Event log · Live</span>
+              <span className="mono-label">Built with OpenUI</span>
+            </div>
+          </section>
 
-        {(hasScreen || busy) && scan && (
-          <main className="stage">
-            {!hasScreen && (
-              <div className="listening">
-                <svg className="pulse big" viewBox="0 0 200 24" preserveAspectRatio="none" aria-hidden>
-                  <path d="M0 12 H70 L78 3 L86 21 L94 7 L100 12 H200" />
-                </svg>
-                Listening to your laptop…
+          <section className="section wrap" id="how">
+            <div className="section-head">
+              <div>
+                <div className="eyebrow">01 — HOW IT WORKS</div>
+                <h2 className="display">
+                  Scan. Read.
+                  <br />
+                  <span className="display-2">Fix and verify.</span>
+                </h2>
               </div>
-            )}
-            {hasScreen && (
-              <div className={`render ${busy ? "is-busy" : ""}`}>
-                <Renderer
-                  response={live}
-                  library={stethoLibrary}
-                  isStreaming={streaming}
-                  onAction={onAction}
-                  toolProvider={toolProvider}
-                />
+              <p>
+                No guessing from a description. The scanner collects facts from the machine, and the AI composes the right screen for this
+                moment: a diagnosis, a question, a treatment plan, or proof that it worked.
+              </p>
+            </div>
+            <div className="steps">
+              <div className="step-card">
+                <div className="step-num">01</div>
+                <h3>Scan the machine</h3>
+                <p>One PowerShell line reads temperature, battery design vs. real capacity, memory, disk, startup apps, and 14 days of shutdown and crash events.</p>
               </div>
-            )}
-            {error && <div className="callout t-danger">{error}</div>}
-          </main>
-        )}
+              <div className="step-card">
+                <div className="step-num">02</div>
+                <h3>Read the screen</h3>
+                <p>Live gauges, ranked causes with evidence, and what the scan ruled out. One tap answers what sensors can't see, and only the changed part of the screen updates.</p>
+              </div>
+              <div className="step-card">
+                <div className="step-num">03</div>
+                <h3>Fix while it watches</h3>
+                <p>Readings stream live while you work. Steps tick themselves when the numbers confirm them. Scan again and see the difference: 96°C → 61°C.</p>
+              </div>
+            </div>
+          </section>
 
-        {(hasScreen || busy) && (
-          <footer className="meter">
-            <span className={`live-dot ${busy ? "on" : ""}`} />
-            {busy ? (
-              <span>{streaming ? "Building the screen…" : "Updating only what changed…"}</span>
-            ) : last ? (
-              <span>
-                Last update <b>{formatBytes(last.bytes)}</b> of OpenUI Lang in {last.ms} ms · full screen {formatBytes(last.full)}
-                {last.json ? <> · same screen as JSON {formatBytes(last.json)}</> : null}
-              </span>
-            ) : null}
-            {writer && <span className="writer">{writer === "deterministic" ? "offline writer" : writer}</span>}
-            {updates.length > 1 && (
-              <span className="history">
-                {updates.slice(-5).map((u, i) => (
-                  <span key={i} title={`${u.label}: ${u.bytes} B`}>
-                    {u.label} {formatBytes(u.bytes)}
+          <section className="section wrap" id="cases">
+            <div className="section-head">
+              <div>
+                <div className="eyebrow">02 — TRY A MACHINE</div>
+                <h2 className="display">
+                  Three laptops,
+                  <br />
+                  <span className="display-2">three diagnoses.</span>
+                </h2>
+              </div>
+              <p>No Windows laptop handy? These sample machines have real-shaped scans, a simulated live feed, and a follow-up scan to show the fix.</p>
+            </div>
+            <div className="cases">
+              {SAMPLES.map((s, i) => (
+                <button key={s.id} className="case" onClick={() => startSample(s)}>
+                  <span className="case-idx">{String(i + 1).padStart(2, "0")}</span>
+                  <span className="case-name">
+                    {s.label}
+                    <span className="case-sub">“{s.complaint}”</span>
                   </span>
-                ))}
-              </span>
-            )}
-          </footer>
-        )}
+                  <span className="case-meta">{s.blurb}</span>
+                  <span className="case-arrow">→</span>
+                </button>
+              ))}
+            </div>
+          </section>
 
-        {showRescan && (
-          <div className="modal" onClick={() => setShowRescan(false)}>
-            <div className="card modal-card" onClick={(e) => e.stopPropagation()}>
-              <h2>Scan again to measure the fix</h2>
-              <p>Run the same command in PowerShell. Stetho will open, compare the new readings with the first scan and show the difference.</p>
-              <div className="command">
-                <code>{command}</code>
-                <button onClick={() => void navigator.clipboard?.writeText(command)}>Copy</button>
+          <section className="section wrap" id="why">
+            <div className="section-head">
+              <div>
+                <div className="eyebrow">03 — WHY A SCREEN</div>
+                <h2 className="display">
+                  Burn the chat.
+                  <br />
+                  <span className="display-2">Keep the answer.</span>
+                </h2>
               </div>
-              <button className="btn secondary" onClick={() => setShowRescan(false)}>
+              <p>Every Stetho screen is written by the model in OpenUI Lang and streamed in. Each tap changes a few hundred bytes, not the whole page.</p>
+            </div>
+            <div className="versus">
+              <div className="vs-card">
+                <span className="mono-label">Typical AI chat</span>
+                <p>
+                  “There could be several reasons why your laptop shuts down: overheating, battery problems, power settings, driver issues, malware or
+                  hardware faults. First, try checking…” <em>(600 more words, nine guesses, zero readings)</em>
+                </p>
+              </div>
+              <div className="vs-card on">
+                <span className="mono-label c-light">Stetho</span>
+                <p>
+                  Reads <b>96°C</b> and <b>23 throttling events</b> from the machine, shows <b>Overheating 78%</b> with what it ruled out, asks one
+                  question, and gives five steps that tick themselves as the temperature falls. Then: <b>96°C → 61°C ✓</b>
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <footer className="footer">
+            <span className="mono-label">Stetho · Burn The Chat 2026 · Application track</span>
+            <span className="mono-label">
+              OpenUI · Monid ·{" "}
+              <a href="https://github.com/Shanks-btc/Stetho" target="_blank" rel="noreferrer">
+                Source
+              </a>
+            </span>
+          </footer>
+        </>
+      )}
+
+      {/* ───────────── app chrome ───────────── */}
+      {scan && (
+        <nav className="nav">
+          <div className="wrap nav-in">
+            <button className="brand" onClick={() => reset()}>
+              <BrandMark /> Stetho
+            </button>
+            <div className="nav-links">
+              <a href="#" onClick={(e) => (e.preventDefault(), reset())}>
+                New diagnosis
+              </a>
+            </div>
+            <div className="seg" role="group" aria-label="Explanation level">
+              <button className={mode === "beginner" ? "on" : ""} onClick={() => switchMode("beginner")}>
+                Beginner
+              </button>
+              <button className={mode === "expert" ? "on" : ""} onClick={() => switchMode("expert")}>
+                Expert
+              </button>
+            </div>
+          </div>
+        </nav>
+      )}
+
+      {/* ───────────── scan received ───────────── */}
+      {scan && !hasScreen && !busy && (
+        <main className="wrap ready">
+          <div className="ready-card">
+            <div className="eyebrow">
+              <span className="status-dot" /> SCAN RECEIVED
+            </div>
+            <h2 className="display" style={{ fontSize: "clamp(32px,4vw,48px)" }}>
+              {device}
+              <br />
+              <span className="display-2">is ready to read.</span>
+            </h2>
+            <div className="ready-facts">
+              {scan.thermal?.maxC != null && <span className="fact">{scan.thermal.maxC}°C</span>}
+              {scan.battery?.healthPct != null && <span className="fact">Battery {scan.battery.healthPct}%</span>}
+              {scan.memory?.usedPct != null && <span className="fact">RAM {scan.memory.usedPct}%</span>}
+              {scan.disks?.[0] && <span className="fact">{scan.disks[0].freePct}% free</span>}
+              <span className="fact">{scan.events?.kernelPower41_14d ?? 0} sudden shutdowns</span>
+              {scan.live && <span className="fact live">◉ Live link open</span>}
+            </div>
+            <label htmlFor="complaint">What's wrong? (optional, helps Stetho focus)</label>
+            <textarea id="complaint" value={complaint} onChange={(e) => setComplaint(e.target.value)} placeholder="e.g. It shuts down during video calls" />
+            <div className="actions" style={{ marginTop: 18 }}>
+              <button className="btn primary" onClick={() => startDiagnosis(scan, complaint)}>
+                Read my laptop <span aria-hidden>→</span>
+              </button>
+              <button className="btn ghost" onClick={() => reset()}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </main>
+      )}
+
+      {/* ───────────── stage ───────────── */}
+      {scan && (hasScreen || busy) && (
+        <main className="wrap">
+          <div className="stage-bar">
+            <div className="crumbs">
+              Stetho / <b>{device}</b> / {phase === "fix" ? "treatment" : phase === "done" ? "follow-up" : phase === "handoff" ? "referral" : "diagnosis"}
+            </div>
+          </div>
+          <div className="stage">
+            <div className="stage-main">
+              {!hasScreen ? (
+                <div className="listening">
+                  <div>
+                    <div className="mini-scanner" style={{ position: "relative" }}>
+                      <div style={{ position: "absolute", inset: 0, background: "var(--navy)", borderRadius: "50%" }} />
+                      <div style={{ position: "absolute", inset: 0 }}>
+                        <ScannerRing mini />
+                      </div>
+                    </div>
+                    <div className="mono-label c-cyan">Listening to {device}…</div>
+                  </div>
+                </div>
+              ) : (
+                <div className={`render ${aiBusy ? "is-busy" : ""}`}>
+                  <Renderer response={program} library={stethoLibrary} isStreaming={false} onAction={onAction} toolProvider={toolProvider} />
+                </div>
+              )}
+              {error && <div className="callout t-danger err">{error}</div>}
+            </div>
+
+            <aside className="monitor">
+              <div className="monitor-card">
+                <div className="monitor-head">
+                  <span className="mono-label c-light">Vitals monitor</span>
+                  <span className={`live-pill ${liveState === "real" || liveState === "sim" ? "on" : ""}`}>
+                    <i /> {liveState === "real" ? "LIVE" : liveState === "sim" ? "LIVE · SIMULATED" : liveState === "lost" ? "LINK LOST" : "SNAPSHOT"}
+                  </span>
+                </div>
+                <Trace label="CPU temperature" unit="°C" values={hist.map((h) => h.tempC)} tone={toneFor("temp", latest?.tempC)} min={30} max={100} />
+                <Trace label="CPU load" unit="%" values={hist.map((h) => h.cpuPct)} tone={toneFor("cpu", latest?.cpuPct)} />
+                <Trace label="Memory in use" unit="%" values={hist.map((h) => h.memPct)} tone={toneFor("mem", latest?.memPct)} />
+                <div className="monitor-note">
+                  {liveState === "real" && (
+                    <>
+                      Streaming from your laptop. Steps tick themselves when the readings confirm them.
+                    </>
+                  )}
+                  {liveState === "sim" && (
+                    <>
+                      Sample machine: the feed responds to the steps you tick.{" "}
+                      {first?.tempC != null && latest?.tempC != null && first.tempC - latest.tempC >= 3 ? <b>Down {Math.round(first.tempC - latest.tempC)}°C so far.</b> : null}
+                    </>
+                  )}
+                  {(liveState === "off" || liveState === "lost") && <>Run the scanner and keep its window open to stream live readings.</>}
+                </div>
+              </div>
+
+              <div className="meter-card">
+                <span className="mono-label">OpenUI Lang on the wire</span>
+                <div className="meter-big">
+                  {lastSmall ? formatBytes(lastSmall.bytes) : updates[0] ? formatBytes(updates[0].bytes) : "—"}
+                  <small>last update</small>
+                </div>
+                <div className="meter-row">
+                  full screen <b>{program ? formatBytes(size(program)) : "—"}</b>
+                </div>
+                <div className="meter-row">
+                  same screen as JSON <b>{program ? formatBytes(jsonSize(program)) : "—"}</b>
+                </div>
+                {updates.slice(-4).map((u, i) => (
+                  <div className="meter-row" key={i}>
+                    {u.source === "ai" ? "◆ " : u.source === "live" ? "◉ " : "· "}
+                    {u.label} <b>{formatBytes(u.bytes)}</b>
+                  </div>
+                ))}
+                <div className="writer-line">
+                  <span className={`ai-dot ${aiBusy ? "on" : ""}`} />
+                  {aiBusy ? "AI is rewriting the screen…" : lastAi ? `AI rewrite in ${(lastAi.ms / 1000).toFixed(1)}s` : "Instant screen"}
+                  {writer && writer !== "deterministic" && writer !== "none" ? ` · ${writer.split(":").pop()}` : ""}
+                </div>
+              </div>
+            </aside>
+          </div>
+        </main>
+      )}
+
+      {showRescan && (
+        <div className="modal" onClick={() => setShowRescan(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <span className="mono-label c-cyan">Follow-up scan</span>
+            <h2>Scan again to measure the fix</h2>
+            <p>Run the same command in PowerShell. Stetho compares the new readings with the first scan and shows the difference.</p>
+            <div className="cmd-box">
+              <code>{command}</code>
+              <button className="mini-btn" onClick={() => void navigator.clipboard?.writeText(command)}>
+                Copy
+              </button>
+            </div>
+            <div>
+              <button className="btn primary" onClick={() => setShowRescan(false)}>
                 Got it
               </button>
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </HostContext.Provider>
   );
 }

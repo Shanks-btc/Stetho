@@ -25,7 +25,7 @@ techBtn = Button("Get a technician instead", @Escalate(), "ghost")`;
 const PATCH_EXAMPLE = `causes = CauseBoard("What could cause this", [{name: "Overheating", likelihood: 90, evidence: ["CPU at 96°C", "You said: on a bed"], state: "confirmed"}, {name: "Worn-out battery", likelihood: 6, evidence: [], state: "ruled_out"}])
 check1 = Callout("Got it: on a bed. That blocks the vents and fits the scan.", "info")`;
 
-const FIX_EXAMPLE = `root = Screen("Fix: Overheating", "HP Pavilion · 4 steps, safest first", "alert", [vitals, plan, safety, partsCard, actions])
+const FIX_EXAMPLE = `root = Screen("Fix: Overheating", "HP Pavilion · 4 steps, safest first", "alert", [vitals, plan, liveNote, safety, partsCard, actions])
 plan = FixPlan("Do these in order", [{id: "surface", title: "Put it on a hard surface", detail: "Beds block the vents.", minutes: 1, risk: "safe"}, {id: "plan", title: "Switch to Balanced", detail: "Runs cooler.", minutes: 1, risk: "safe", command: "Settings > System > Power & battery"}])
 safety = Callout("Shut down and unplug before cleaning vents.", "warning")
 parts = Query("findParts", {part: "laptop cooling pad", device: "HP Pavilion 15"}, {items: [], source: ""})
@@ -50,6 +50,8 @@ export function systemPrompt(opts: { edit: boolean; mode: Mode }) {
       "Pick the screen that fits the moment: diagnosis (Vitals, Verdict, CauseBoard, at most one CheckCard, Actions), fix (FixPlan, Callout for safety, PartsCard via the findParts query when a part helps), handoff (Handoff), result after re-scan (BeforeAfter, Verdict).",
       "Keep statement names stable across turns: root, vitals, verdict, causes, evidence, check1, plan, safety, parts, partsCard, handoff, compare, result, actions, fixBtn, techBtn, rescanBtn.",
       "Use Evidence only in expert mode.",
+      "On the fix screen, root lists liveNote right after plan (the app fills it with live readings). Never define liveNote yourself.",
+      "Keep FixPlan step ids exactly as in the reference (the app verifies steps by id from live readings).",
       "Ask a CheckCard question only when the scan cannot answer it.",
       "Button actions: @StartFix(causeId) with causeId one of overheating, battery, memory, disk, startup, driver, uptime; @Rescan(); @Escalate().",
       ...(opts.edit

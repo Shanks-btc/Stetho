@@ -147,7 +147,7 @@ export function patchFor(event: StethoEvent, ctx: PatchContext): string {
         ...(s.command ? { command: s.command } : {}),
       }));
       const part = cause?.part;
-      const children = ["vitals", "plan", ...(id === "battery" || id === "overheating" ? ["safety"] : []), ...(part ? ["partsCard"] : []), "actions"];
+      const children = ["vitals", "plan", "liveNote", ...(id === "battery" || id === "overheating" ? ["safety"] : []), ...(part ? ["partsCard"] : []), "actions"];
       const out = [
         `root = Screen(${q(`Fix: ${cause?.name ?? "Tune-up"}`)}, ${q(`${a.device} · ${steps.length} steps, safest first`)}, "alert", [${children.join(", ")}])`,
         `plan = FixPlan(${q(ctx.mode === "expert" ? "Remediation steps" : "Do these in order")}, ${q(steps)})`,

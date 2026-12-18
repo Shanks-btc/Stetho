@@ -48,6 +48,8 @@ export interface Scan {
     recent?: ScanEvent[];
   };
   power?: { plan?: string };
+  /** Live Mode link the scanner keeps open on 127.0.0.1 */
+  live?: { port: number; token: string };
 }
 
 // ── Transport: the scanner opens the app with #scan=<base64url(gzip(json))> ──
