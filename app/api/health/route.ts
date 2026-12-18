@@ -11,7 +11,7 @@ export async function GET(req: Request) {
     baseUrl: cfg.baseUrl,
     model: cfg.model || "(auto)",
     hasModelKey: !!cfg.apiKey,
-    hasMonidKey: !!process.env.MONID_API_KEY,
+    hasMonidKey: !!(process.env.MONID_API_KEY || process.env.monidapi || process.env.MONIDAPI),
   };
   if (!cfg.apiKey) return Response.json({ ...out, ok: false, note: "No model key: using the built-in writer" });
   const url = new URL(req.url);

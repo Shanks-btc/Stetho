@@ -34,7 +34,7 @@ interface DiscoverResult {
 }
 
 async function monid<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<{ status: number; data: T }> {
-  const key = process.env.MONID_API_KEY;
+  const key = (process.env.MONID_API_KEY || process.env.monidapi || process.env.MONIDAPI);
   const res = await fetch(`${BASE}${path}`, {
     method: init.json ? "POST" : "GET",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
@@ -49,7 +49,7 @@ const cache = new Map<string, { at: number; result: PartsResult }>();
 
 export async function findParts(part: string, device = ""): Promise<PartsResult> {
   const query = [part, device].filter(Boolean).join(" ").trim();
-  if (!process.env.MONID_API_KEY) return searchLinks(query, ["MONID_API_KEY not set: showing store searches instead of live listings"]);
+  if (!(process.env.MONID_API_KEY || process.env.monidapi || process.env.MONIDAPI)) return searchLinks(query, ["MONID_API_KEY not set: showing store searches instead of live listings"]);
   const hit = cache.get(query);
   if (hit && Date.now() - hit.at < 30 * 60_000) return hit.result;
 
