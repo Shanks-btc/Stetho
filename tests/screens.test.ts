@@ -5,6 +5,7 @@ import { analyze, compare } from "../lib/analyze";
 import { initialScreen, patchFor } from "../lib/fallback";
 import { validateProgram } from "../lib/prompt";
 import { SAMPLES } from "../lib/samples";
+import type { StethoEvent } from "../lib/events";
 import { completePrefix } from "../lib/stream";
 import { normalize } from "../lib/monid";
 
@@ -17,13 +18,13 @@ test("every screen and patch renders with no errors", () => {
   for (const s of SAMPLES) {
     let prog = initialScreen(s.before, s.complaint, "beginner");
     assert.deepEqual(validateProgram(prog).errors, []);
-    const flow = [
+    const flow: StethoEvent[] = [
       { type: "answer", id: "q", question: "q", answer: "Only on battery" },
       { type: "startFix", cause: analyze(s.before, s.complaint).causes[0].id },
       { type: "stepsDone", steps: ["a"] },
       { type: "mode", mode: "expert" },
       { type: "rescan" },
-    ] as const;
+    ];
     for (const e of flow) {
       const scan = e.type === "rescan" ? s.after : s.before;
       prog = mergeStatements(prog, patchFor(e, { scan, before: s.before, complaint: s.complaint, mode: "beginner", phase: "fix" }));

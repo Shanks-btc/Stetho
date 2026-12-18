@@ -16,10 +16,29 @@ const PREFERRED = [
   "meta-llama/Llama-3.3-70B-Instruct",
 ];
 
+const OPENUI_BASE = "https://api.thesys.dev/v1";
+const OPENUI_FREE_MODEL = "google/gemini-4-hydrogen-free";
+
+/**
+ * Which model to use, in order:
+ *   LLM_API_KEY (+ LLM_BASE_URL) → any OpenAI-compatible endpoint
+ *   NEBIUS_API_KEY              → Nebius Token Factory
+ *   THESYS_API_KEY              → OpenUI Cloud (free models, no card needed)
+ */
 export function llmConfig() {
-  const apiKey = process.env.LLM_API_KEY || process.env.NEBIUS_API_KEY || "";
-  const baseUrl = (process.env.LLM_BASE_URL || DEFAULT_BASE).replace(/\/+$/, "");
-  return { apiKey, baseUrl, model: process.env.LLM_MODEL || "", provider: baseUrl.includes("nebius") ? "Nebius" : "LLM" };
+  if (process.env.LLM_API_KEY || process.env.NEBIUS_API_KEY) {
+    const baseUrl = (process.env.LLM_BASE_URL || DEFAULT_BASE).replace(/\/+$/, "");
+    return {
+      apiKey: process.env.LLM_API_KEY || process.env.NEBIUS_API_KEY || "",
+      baseUrl,
+      model: process.env.LLM_MODEL || "",
+      provider: baseUrl.includes("nebius") ? "Nebius" : baseUrl.includes("thesys") ? "OpenUI Cloud" : "LLM",
+    };
+  }
+  if (process.env.THESYS_API_KEY) {
+    return { apiKey: process.env.THESYS_API_KEY, baseUrl: OPENUI_BASE, model: process.env.LLM_MODEL || OPENUI_FREE_MODEL, provider: "OpenUI Cloud" };
+  }
+  return { apiKey: "", baseUrl: DEFAULT_BASE, model: "", provider: "none" };
 }
 
 let resolvedModel: string | null = null;

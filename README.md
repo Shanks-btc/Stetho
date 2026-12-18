@@ -23,7 +23,7 @@ Once you've fixed it, you scan again and the numbers prove it worked: **96Â°C â†
    It then opens Stetho with the scan in the URL `#hash`. Browsers never send the hash to a server.
 2. **Analyze.** A deterministic analyzer (`lib/analyze.ts`) ranks causes with evidence, and also shows what the scan
    **ruled out**, so every bar on screen is grounded in a real reading.
-3. **Generate the screen.** The model (Nebius Token Factory, OpenAI-compatible) writes the screen in **OpenUI Lang** using
+3. **Generate the screen.** The model (OpenUI Cloud free models, or Nebius / any OpenAI-compatible endpoint) writes the screen in **OpenUI Lang** using
    Stetho's own component library:
    - `Vitals`, `Verdict`, `CauseBoard`, `CheckCard`
    - `FixPlan`, `Evidence`, `Callout`, `PartsCard`
@@ -68,7 +68,8 @@ npm test
 
 | Variable | What it does |
 | --- | --- |
-| `NEBIUS_API_KEY` | Model key (Nebius Token Factory). Without it, Stetho uses the deterministic writer. |
+| `THESYS_API_KEY` | Free OpenUI Cloud key (free Gemini models, no card). Get it with `npx @openuidev/cli@latest generate-api-key`. |
+| `NEBIUS_API_KEY` | Alternative: Nebius Token Factory. With no model key at all, Stetho uses the deterministic writer. |
 | `LLM_BASE_URL`, `LLM_MODEL` | Optional: any OpenAI-compatible endpoint or model. By default it picks the best available model on your Nebius account. |
 | `MONID_API_KEY` | Live parts and prices. Without it, the parts card links to store searches (no made-up prices). |
 | `STETHO_OFFLINE=1` | Force the deterministic writer. |
