@@ -88,6 +88,12 @@ export async function POST(req: Request) {
           }
         }
         const finalText = cleanProgram(raw);
+        if (!finalText.trim()) {
+          console.error("[diagnose] model returned no program. Raw start:", raw.slice(0, 300));
+          send(`\n\u0000REPLACE\u0000${fallbackText}`);
+          controller.close();
+          return;
+        }
         // validate: the merged/full program must still render
         const check = validateProgram(edit ? mergeStatements(body.program!, finalText) : finalText);
         const fatal = !check.ok || check.errors.some((e) => e.code === "unknown-component" || e.code === "no-root");
