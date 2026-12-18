@@ -1,0 +1,97 @@
+# Stetho
+
+**Your laptop tells the AI what's wrong. The AI builds the repair screen.**
+
+Stetho is an AI laptop doctor built with [OpenUI](https://openui.com) for the Burn The Chat buildathon (Application track).
+Instead of a 600-word chat answer listing nine possible causes, Stetho reads your laptop's real sensors and logs,
+then answers with a screen: live readings, ranked causes, one-tap questions and a fix plan you tick off.
+Once you've fixed it, you scan again and the numbers prove it worked: **96°C → 61°C ✓**.
+
+## How it works
+
+1. **Scan.** In PowerShell on a Windows laptop:
+   ```powershell
+   irm https://<your-deployment>/scan.ps1 | iex
+   ```
+   The scanner is read-only and needs no admin rights. It reads:
+   - CPU load and temperature
+   - Battery design vs full-charge capacity and cycle count (`powercfg /batteryreport`)
+   - Memory and disk usage
+   - Top processes and startup apps
+   - Sudden shutdowns (Kernel-Power 41), blue screens (BugCheck 1001) and thermal throttling (Kernel-Processor-Power 37) from the last 14 days
+
+   It then opens Stetho with the scan in the URL `#hash`. Browsers never send the hash to a server.
+2. **Analyze.** A deterministic analyzer (`lib/analyze.ts`) ranks causes with evidence, and also shows what the scan
+   **ruled out**, so every bar on screen is grounded in a real reading.
+3. **Generate the screen.** The model (Nebius Token Factory, OpenAI-compatible) writes the screen in **OpenUI Lang** using
+   Stetho's own component library:
+   - `Vitals`, `Verdict`, `CauseBoard`, `CheckCard`
+   - `FixPlan`, `Evidence`, `Callout`, `PartsCard`
+   - `BeforeAfter`, `Handoff`, `Actions`, `Button`
+
+   It streams in and renders as it arrives.
+4. **Patch, don't regenerate.** Every tap is sent as an event: answering a question, starting the fix, ticking the last
+   step, switching between beginner and expert, or re-scanning. The model replies with an OpenUI Lang **patch** containing
+   only the statements that changed, and the client merges each statement as soon as it's complete
+   (`mergeStatements`). Bars move while the rest of the patch is still streaming. The footer shows the real numbers, e.g.
+   *last update 210 B of OpenUI Lang · full screen 2.1 KB · same screen as JSON 3.3 KB*.
+5. **Parts via Monid.** When a part would fix the problem, the screen includes
+   `parts = Query("findParts", …)`. The `findParts` tool runs an agent loop on Monid:
+   - **discover** a shopping endpoint
+   - **inspect** its input schema
+   - fill the input with the model
+   - **run** it, polling if it's async
+   - normalize the results
+
+   The parts card shows which endpoint it used and what it cost per call.
+6. **Re-scan.** Run the same command again. Stetho compares the new scan with the first one and writes the `BeforeAfter` screen.
+
+The deterministic writer (`lib/fallback.ts`) writes the same OpenUI Lang the model would. It's used when no key is set,
+as the reference the model improves on, and as a safety net: if the model's output doesn't parse, the client swaps in
+the reference. The demo can't break on stage.
+
+## Try it without Windows
+
+The landing page has three sample machines with matching "after" scans:
+- a hot HP Pavilion
+- a worn-out ThinkPad battery
+- a slow Dell
+
+## Run locally
+
+```bash
+npm install
+cp .env.example .env.local   # add NEBIUS_API_KEY and MONID_API_KEY (both optional)
+npm run dev
+npm test
+```
+
+| Variable | What it does |
+| --- | --- |
+| `NEBIUS_API_KEY` | Model key (Nebius Token Factory). Without it, Stetho uses the deterministic writer. |
+| `LLM_BASE_URL`, `LLM_MODEL` | Optional: any OpenAI-compatible endpoint or model. By default it picks the best available model on your Nebius account. |
+| `MONID_API_KEY` | Live parts and prices. Without it, the parts card links to store searches (no made-up prices). |
+| `STETHO_OFFLINE=1` | Force the deterministic writer. |
+
+## Deploy
+
+Import the repo on Vercel, add the env vars, and deploy. The scanner command on the landing page uses the deployment's address automatically.
+
+## Project map
+
+```
+app/page.tsx                 the app: streaming, patch merging, re-scan flow, byte meter
+app/api/diagnose/route.ts    streams OpenUI Lang (full screen or patch), validates, falls back
+app/api/parts/route.ts       findParts tool → Monid
+app/scan.ps1/route.ts        serves the Windows scanner with this deployment's URL
+components/stetho-library.tsx  OpenUI component library (React renderers)
+lib/schema.ts                component + action schemas shared by server and client
+lib/prompt.ts                system prompt from the library, examples, validation
+lib/analyze.ts               scan → vitals, ranked causes, ruled-out causes
+lib/fallback.ts              deterministic OpenUI Lang writer (screens + patches)
+lib/fixes.ts                 fix steps per cause, beginner and expert wording
+lib/monid.ts                 Monid discover → inspect → run → normalize
+lib/scanner-script.ts        the PowerShell scanner
+```
+
+MIT licensed.
