@@ -515,7 +515,7 @@ export default function Home() {
         <>
           <section className="hero">
             <nav className="nav dark">
-              <div className="nav-in" style={{ padding: "0 36px" }}>
+              <div className="nav-in hero-nav">
                 <button className="brand" onClick={() => reset()}>
                   <BrandMark /> Stetho
                 </button>
