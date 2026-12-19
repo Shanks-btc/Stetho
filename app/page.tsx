@@ -2,6 +2,7 @@
 
 import { HostContext, stethoLibrary, type StethoHost } from "@/components/stetho-library";
 import { ScannerRing, Trace, toneFor } from "@/components/visuals";
+import { Compare, Faq, Features, FinalCta, HowItWorks, MobileMenu, Numbers, Privacy, Problem, Screens, SiteFooter, TrustStrip } from "@/components/landing";
 import type { Mode, StethoEvent } from "@/lib/events";
 import { initialScreen, patchFor } from "@/lib/fallback";
 import { fixesFor, type CauseIdLike } from "@/lib/fixes";
@@ -520,13 +521,29 @@ export default function Home() {
                   <BrandMark /> Stetho
                 </button>
                 <div className="nav-links">
+                  <a href="#problem">Problem</a>
                   <a href="#how">How it works</a>
+                  <a href="#features">Features</a>
                   <a href="#cases">Try a machine</a>
-                  <a href="#why">Why a screen</a>
+                  <a href="#faq">FAQ</a>
                   <a href="https://github.com/Shanks-btc/Stetho" target="_blank" rel="noreferrer">
                     GitHub
                   </a>
                 </div>
+                <a className="btn light nav-cta" href="#cases">
+                  Try it
+                </a>
+                <MobileMenu
+                  links={[
+                    { href: "#problem", label: "Problem" },
+                    { href: "#how", label: "How it works" },
+                    { href: "#features", label: "Features" },
+                    { href: "#screens", label: "Screens" },
+                    { href: "#cases", label: "Try a machine" },
+                    { href: "#faq", label: "FAQ" },
+                    { href: "https://github.com/Shanks-btc/Stetho", label: "GitHub", ext: true },
+                  ]}
+                />
               </div>
             </nav>
             <ScannerRing reading="LISTENING · 96°C · 6 SHUTDOWNS" />
@@ -582,44 +599,16 @@ export default function Home() {
             </div>
           </section>
 
-          <section className="section wrap" id="how">
-            <div className="section-head">
-              <div>
-                <div className="eyebrow">01 — HOW IT WORKS</div>
-                <h2 className="display">
-                  Scan. Read.
-                  <br />
-                  <span className="display-2">Fix and verify.</span>
-                </h2>
-              </div>
-              <p>
-                No guessing from a description. The scanner collects facts from the machine, and the AI composes the right screen for this
-                moment: a diagnosis, a question, a treatment plan, or proof that it worked.
-              </p>
-            </div>
-            <div className="steps">
-              <div className="step-card">
-                <div className="step-num">01</div>
-                <h3>Scan the machine</h3>
-                <p>One line in PowerShell or Terminal reads battery wear, memory, disk, startup apps and 14 days of shutdown causes (on Windows also temperature and throttling).</p>
-              </div>
-              <div className="step-card">
-                <div className="step-num">02</div>
-                <h3>Read the screen</h3>
-                <p>Live gauges, ranked causes with evidence, and what the scan ruled out. One tap answers what sensors can't see, and only the changed part of the screen updates.</p>
-              </div>
-              <div className="step-card">
-                <div className="step-num">03</div>
-                <h3>Fix while it watches</h3>
-                <p>Readings stream live while you work. Steps tick themselves when the numbers confirm them. Scan again and see the difference: 96°C → 61°C.</p>
-              </div>
-            </div>
-          </section>
+          <TrustStrip />
+          <Problem />
+          <HowItWorks />
+          <Features />
+          <Screens />
 
           <section className="section wrap" id="cases">
             <div className="section-head">
               <div>
-                <div className="eyebrow">02 — TRY A MACHINE</div>
+                <div className="eyebrow">05 — TRY IT NOW</div>
                 <h2 className="display">
                   Four laptops,
                   <br />
@@ -643,48 +632,12 @@ export default function Home() {
             </div>
           </section>
 
-          <section className="section wrap" id="why">
-            <div className="section-head">
-              <div>
-                <div className="eyebrow">03 — WHY A SCREEN</div>
-                <h2 className="display">
-                  Burn the chat.
-                  <br />
-                  <span className="display-2">Keep the answer.</span>
-                </h2>
-              </div>
-              <p>
-                Every Stetho screen is OpenUI Lang, and each tap changes a few hundred bytes, not the whole page. Ask it anything and the AI builds the answer into
-                the screen. If it needs a repair shop, you walk in with facts, not guesses: Stetho writes the technician note for you.
-              </p>
-            </div>
-            <div className="versus">
-              <div className="vs-card">
-                <span className="mono-label">Typical AI chat</span>
-                <p>
-                  “There could be several reasons why your laptop shuts down: overheating, battery problems, power settings, driver issues, malware or
-                  hardware faults. First, try checking…” <em>(600 more words, nine guesses, zero readings)</em>
-                </p>
-              </div>
-              <div className="vs-card on">
-                <span className="mono-label c-light">Stetho</span>
-                <p>
-                  Reads <b>96°C</b> and <b>23 throttling events</b> from the machine, shows <b>Overheating 78%</b> with what it ruled out, asks one
-                  question, and gives five steps that tick themselves as the temperature falls. Then: <b>96°C → 61°C ✓</b>
-                </p>
-              </div>
-            </div>
-          </section>
-
-          <footer className="footer">
-            <span className="mono-label">Stetho · Burn The Chat 2026 · Application track</span>
-            <span className="mono-label">
-              OpenUI · Monid ·{" "}
-              <a href="https://github.com/Shanks-btc/Stetho" target="_blank" rel="noreferrer">
-                Source
-              </a>
-            </span>
-          </footer>
+          <Compare />
+          <Numbers />
+          <Privacy />
+          <Faq />
+          <FinalCta command={command} onCopy={() => void navigator.clipboard?.writeText(command)} />
+          <SiteFooter mark={<BrandMark />} />
         </>
       )}
 
