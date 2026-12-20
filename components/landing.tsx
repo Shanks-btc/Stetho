@@ -72,7 +72,7 @@ export function MobileMenu({ links }: { links: { href: string; label: string; ex
 }
 
 export function TrustStrip() {
-  const items = ["Built with OpenUI", "Parts via Monid", "Windows 10 / 11", "macOS", "Read-only scanner", "Open source · MIT"];
+  const items = ["Built with OpenUI", "Agent powered by Monid", "Windows 10 / 11", "macOS", "Read-only scanner", "Open source · MIT"];
   return (
     <div className="trust wrap">
       {items.map((t) => (
@@ -218,7 +218,7 @@ const FEATURES: { i: LucideIcon; t: string; p: string }[] = [
   { i: MousePointerClick, t: "One question, one tap", p: "When sensors can't see something, like where the laptop sits, Stetho asks once. Your tap confirms the cause and updates only what changed." },
   { i: Activity, t: "Live vitals, self-ticking steps", p: "The scanner keeps a private link open, so the monitor moves while you work and steps tick themselves when the readings prove them done." },
   { i: MessagesSquare, t: "Ask anything", p: "“Can I charge it overnight?” The AI answers inside the screen with a verdict, a checklist against your readings and any warning." },
-  { i: ShoppingCart, t: "Parts with real prices", p: "If a part is needed, Stetho's agent finds a shopping endpoint through Monid and brings back real listings and prices." },
+  { i: ShoppingCart, t: "An agent that goes out and looks", p: "Through Monid, Stetho's agent finds what other owners of your exact model reported, and real parts with prices. It picks the endpoints itself, and you can see every step." },
   { i: ClipboardList, t: "Technician handoff", p: "Need a repair shop? Stetho writes a one-page note with the readings and what you already tried, so you walk in with facts." },
   { i: SlidersHorizontal, t: "Beginner or Expert", p: "Switch the language of every screen between plain words and the technical detail, without losing your place." },
 ];
@@ -294,7 +294,7 @@ export function Screens() {
         <figure className="shot">
           <img src="/shots/parts.jpg" alt="Replacement battery listings with real prices found through Monid" />
           <figcaption>
-            <b>Parts</b> Real prices, found through Monid.
+            <b>Monid agent</b> Real parts and owner reports, found live.
           </figcaption>
         </figure>
         <figure className="shot">

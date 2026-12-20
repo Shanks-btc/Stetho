@@ -47,15 +47,25 @@ Once you've fixed it, you scan again and the numbers prove it worked: **96°C �
    only the statements that changed, and the client merges each statement as soon as it's complete
    (`mergeStatements`). Bars move while the rest of the patch is still streaming. The footer shows the real numbers, e.g.
    *last update 210 B of OpenUI Lang · full screen 2.1 KB · same screen as JSON 3.3 KB*.
-5. **Parts via Monid.** When a part would fix the problem, the screen includes
-   `parts = Query("findParts", …)`. The `findParts` tool runs an agent loop on Monid:
-   - **discover** a shopping endpoint
-   - **inspect** its input schema
-   - fill the input with the model
-   - **run** it, polling if it's async
-   - normalize the results
+5. **A Monid agent on every screen.** Stetho's screens call two tools as OpenUI `Query` statements, and both run one
+   general agent loop on Monid (`lib/monid.ts`):
+   - `fieldReports`: on every diagnosis, the agent searches the web for what other owners of *this exact model*
+     report about *this symptom* (e.g. Lenovo support pages, Reddit, iFixit threads for a ThinkPad E14 battery drain).
+     The screen shows the laptop's own readings and other owners' reports side by side.
+   - `findParts`: when a part would fix the problem, it finds real listings with prices.
 
-   The parts card shows which endpoint it used and what it cost per call.
+   The loop:
+   1. **discover** candidate endpoints for the goal and rank them
+   2. **inspect** the best one's input schema
+   3. fill the input, using simple rules when there's an obvious query field and the model otherwise
+   4. **run** it, polling if it's async; if the endpoint rejects the input, retry once with the other kind of fill,
+      then fail over to the next endpoint
+   5. normalize the output
+
+   Every Monid card has a **"How the agent found this"** trail (e.g. `discover → 10 endpoints · inspect
+   Litescrape/google/search · run → 400 · inspect MrScraper/serp/google · run → completed, 4 results · $0.001`). The
+   sidebar counts live Monid calls and spend for the session. Without a key, or if every endpoint fails, the cards show
+   plain store and forum search links. They never show invented results.
 6. **Live Mode.** After the scan, the scanner keeps a small link open on `127.0.0.1` only, guarded by a random
    token. While you fix things, the page streams temperature, CPU and memory into the vitals monitor.
    **Fix steps tick themselves when the readings confirm them** (for example, closing Chrome, switching the
@@ -106,6 +116,7 @@ Import the repo on Vercel, add the env vars, and deploy. The scanner command on 
 app/page.tsx                 the app: streaming, patch merging, re-scan flow, byte meter
 app/api/diagnose/route.ts    streams OpenUI Lang (full screen or patch), validates, falls back
 app/api/parts/route.ts       findParts tool → Monid
+app/api/reports/route.ts     fieldReports tool → Monid (owner reports)
 app/scan.ps1/route.ts        serves the Windows scanner with this deployment's URL
 components/stetho-library.tsx  OpenUI component library (React renderers)
 lib/schema.ts                component + action schemas shared by server and client
