@@ -4,6 +4,7 @@ import { initialScreen, patchFor, type PatchContext } from "@/lib/fallback";
 import { cleanProgram, currentModelName, llmConfig, streamChat } from "@/lib/llm";
 import { analysisBrief, compactPrompt, systemPrompt, validateProgram } from "@/lib/prompt";
 import { compactScan, normalizeScan, type Scan } from "@/lib/scan";
+import { rank, SYMPTOMS, triageAsk, type TriageId, type TriageState } from "@/lib/triage";
 import { mergeStatements } from "@openuidev/lang-core";
 
 export const runtime = "nodejs";
@@ -147,25 +148,37 @@ async function refine(req: Request, body: Body, scan: Scan, before: Scan | undef
     "Cache-Control": "no-cache, no-transform",
     "X-Stetho-Writer": useModel ? `${llmConfig().provider}:${currentModelName()}` : "none",
   };
+  const tri: TriageState | null =
+    scan.triage && scan.triage.symptom in SYMPTOMS
+      ? { symptom: scan.triage.symptom as TriageId, complaint, answers: scan.triage.answers ?? {}, platform: scan.device?.platform }
+      : null;
+  const fallbackAsk = (ev: Extract<StethoEvent, { type: "ask" }>) => (tri ? triageAsk(tri, ev.id, ev.question) : patchFor(ev, { scan, complaint, mode, before }));
   if (!useModel || !body.program) {
-    const text = body.event?.type === "ask" ? patchFor(body.event, { scan, complaint, mode, before }) : "";
+    const text = body.event?.type === "ask" ? fallbackAsk(body.event) : "";
     return new Response(text, { headers });
   }
-  const analysis = analyze(scan, complaint);
+  const facts = tri
+    ? [
+        "QUICK CHECK, NO SCAN: the user described a symptom and answered taps. There are NO readings from their laptop.",
+        "Never invent temperatures, percentages, battery health, cycle counts, app names or log events. Keep every likelihood on screen as it is.",
+        "Where a reading would settle it, say that the 30-second scan would confirm it.",
+        `THEIR ANSWERS: ${JSON.stringify(tri.answers)}`,
+        `RANKED FROM THE DESCRIPTION: ${JSON.stringify(rank(tri).map((c) => ({ name: c.name, likelihood: c.likelihood })))}`,
+      ].join(" ")
+    : `SCAN: ${JSON.stringify(compactScan(scan))}\n\nANALYSIS: ${analysisBrief(analyze(scan, complaint))}`;
   const user = [
     `CURRENT SCREEN (valid, already shown to the user, every number is correct):\n${body.program}`,
     body.event ? `WHAT JUST HAPPENED: ${describeEvent(body.event)}` : "WHAT JUST HAPPENED: the first diagnosis screen was shown.",
     body.event?.type === "rescan" && before ? `COMPARISON ROWS: ${JSON.stringify(compare(before, scan))}` : "",
     platformLine(scan),
     `USER COMPLAINT: ${complaint || "(none)"}`,
-    `SCAN: ${JSON.stringify(compactScan(scan))}`,
-    `ANALYSIS: ${analysisBrief(analysis)}`,
+    facts,
     body.event?.type === "ask"
       ? [
           `The user typed this question: "${body.event.question}".`,
           `Answer it by composing a UI section: define ${body.event.id} = Answer(question, verdict, summary, [children]) and its children (name them ${body.event.id}_a, ${body.event.id}_b, ...).`,
           "Pick the components that make the answer clearest: Checklist for safety or yes/no checks against the readings, Options for choices with costs (say costs are rough estimates), Vitals for relevant readings, FixPlan for steps, Callout for one warning.",
-          "Use the scan facts and name them. Reply with only these new statements. Do not change any other statement.",
+          tri ? "Answer from general repair knowledge and their answers; do not claim any reading. Reply with only these new statements. Do not change any other statement." : "Use the scan facts and name them. Reply with only these new statements. Do not change any other statement.",
         ].join(" ")
       : [
       "Improve this screen for this specific person and moment. Reply with a PATCH: only statements you change.",
@@ -202,7 +215,7 @@ async function refine(req: Request, body: Body, scan: Scan, before: Scan | undef
       }
       // an answer must never stay a placeholder
       if (body.event?.type === "ask" && !new RegExp(`^${body.event.id}\\s*=`, "m").test(sent)) {
-        controller.enqueue(encoder.encode("\n" + patchFor(body.event, { scan, complaint, mode, before })));
+        controller.enqueue(encoder.encode("\n" + fallbackAsk(body.event)));
       }
       controller.close();
     },

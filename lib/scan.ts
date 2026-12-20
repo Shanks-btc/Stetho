@@ -54,6 +54,8 @@ export interface Scan {
   power?: { plan?: string };
   /** Live Mode link the scanner keeps open on 127.0.0.1 */
   live?: { port: number; token: string };
+  /** present for a quick check from the symptom alone: there are no readings */
+  triage?: { symptom: string; answers?: Record<string, string> };
 }
 
 // ── Transport: the scanner opens the app with #scan=<base64url(gzip(json))> ──

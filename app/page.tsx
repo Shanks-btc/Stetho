@@ -2,6 +2,8 @@
 
 import { HostContext, stethoLibrary, type StethoHost } from "@/components/stetho-library";
 import { ScannerRing, Trace, toneFor } from "@/components/visuals";
+import { ShareFix } from "@/components/share-card";
+import { compare } from "@/lib/analyze";
 import { Compare, Faq, Features, FinalCta, HowItWorks, MobileMenu, Numbers, Privacy, Problem, Screens, SiteFooter, TrustStrip } from "@/components/landing";
 import type { Mode, StethoEvent } from "@/lib/events";
 import { initialScreen, patchFor } from "@/lib/fallback";
@@ -10,6 +12,7 @@ import { fetchLive, fetchLiveScan, simulate, verifyStep, vitalsFromScan, type Li
 import { SAMPLES, type Sample } from "@/lib/samples";
 import { decodeScan, normalizeScan, type Scan } from "@/lib/scan";
 import { completePrefix, formatBytes } from "@/lib/stream";
+import { SYMPTOM_IDS, SYMPTOMS, symptomFromText, triageAnswer, triageFix, triageHandoff, triageScan, triageScreen, type TriageId, type TriageState } from "@/lib/triage";
 import { mergeStatements } from "@openuidev/lang-core";
 import { createParser, Renderer, type ActionEvent } from "@openuidev/react-lang";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -111,11 +114,14 @@ export default function Home() {
   const [askBusy, setAskBusy] = useState(false);
   const askN = useRef(0);
   const [liveState, setLiveState] = useState<"off" | "real" | "sim" | "lost">("off");
+  const [tri, setTri] = useState<TriageState | null>(null);
+  const [triText, setTriText] = useState("");
+  const [shareNote, setShareNote] = useState("");
   const liveBase = useRef<LiveVitals | null>(null);
   const aiAbort = useRef<AbortController | null>(null);
 
-  const st = useRef({ program, scan, before, complaint, mode, phase, fixCause, sample });
-  st.current = { program, scan, before, complaint, mode, phase, fixCause, sample };
+  const st = useRef({ program, scan, before, complaint, mode, phase, fixCause, sample, tri });
+  st.current = { program, scan, before, complaint, mode, phase, fixCause, sample, tri };
 
   const [os, setOs] = useState<"windows" | "mac">("windows");
   const command = os === "mac" ? `curl -fsSL ${origin}/scan.sh | bash` : `irm ${origin}/scan.ps1 | iex`;
@@ -246,7 +252,22 @@ export default function Home() {
         st.current = { ...st.current, phase: "done" };
         setPhase("done");
       }
-      const patch = patchFor(event, { ...ctx(), phase: st.current.phase });
+      const t = st.current.tri;
+      let patch: string;
+      if (t) {
+        if (event.type === "answer") {
+          const qid = event.id.replace(/^t-/, "");
+          const next = { ...t, answers: { ...t.answers, [qid]: event.answer } };
+          const sc = { ...st.current.scan!, triage: { symptom: next.symptom, answers: next.answers } };
+          st.current = { ...st.current, tri: next, scan: sc };
+          setTri(next);
+          setScan(sc);
+          patch = triageAnswer(next, st.current.mode);
+        } else if (event.type === "startFix") patch = triageFix(t, event.cause, st.current.mode);
+        else if (event.type === "escalate") patch = triageHandoff(t);
+        else if (event.type === "mode") patch = st.current.phase === "fix" ? triageFix(t, st.current.fixCause ?? "", event.mode) : st.current.phase === "handoff" ? triageHandoff(t) : triageScreen(t, event.mode);
+        else patch = patchFor(event, { ...ctx(), phase: st.current.phase });
+      } else patch = patchFor(event, { ...ctx(), phase: st.current.phase });
       if (patch.trim()) applyLocal(label, patch, false);
       if (event.type !== "stepsDone") void refine(event);
     },
@@ -289,7 +310,7 @@ export default function Home() {
 
   // persist session
   useEffect(() => {
-    if (!scan || !program || sample) return;
+    if (!scan || !program || sample || scan.triage) return;
     saveSession({ scan, before, complaint, mode, program, phase, fixCause });
   }, [scan, before, complaint, mode, program, phase, fixCause, sample]);
 
@@ -323,6 +344,7 @@ export default function Home() {
         return;
       }
       setSample(null);
+      setTri(null);
       setScan(fresh);
       setProgram("");
       setHist([vitalsFromScan(fresh)]);
@@ -420,6 +442,7 @@ export default function Home() {
   async function rescan() {
     const s = st.current;
     if (!s.scan) return;
+    if (s.tri) return setShowRescan(true);
     if (s.sample) return doRescan(s.sample.after, s.sample.before);
     if (s.scan.live) {
       try {
@@ -464,6 +487,8 @@ export default function Home() {
 
   function startSample(s: Sample) {
     reset(false);
+    setTri(null);
+    st.current.tri = null;
     setSample(s);
     setScan(s.before);
     setComplaint(s.complaint);
@@ -471,6 +496,44 @@ export default function Home() {
     st.current = { ...st.current, sample: s, before: undefined };
     startDiagnosis(s.before, s.complaint);
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function startTriage(symptom: TriageId, text?: string) {
+    reset(false);
+    setSample(null);
+    const t: TriageState = { symptom, complaint: (text?.trim() || SYMPTOMS[symptom].complaint).slice(0, 200), answers: {}, platform: os };
+    const sc = triageScan(t);
+    setTri(t);
+    setScan(sc);
+    setComplaint(t.complaint);
+    setHist([]);
+    st.current = { ...st.current, tri: t, sample: null, before: undefined, scan: sc, complaint: t.complaint, phase: "diagnosis", program: "" };
+    setPhase("diagnosis");
+    setBusy(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    setTimeout(() => {
+      applyLocal("first screen", triageScreen(t, st.current.mode), true);
+      setBusy(false);
+      void refine();
+    }, 500);
+  }
+
+  async function sendToLaptop() {
+    const text = `Stetho: run this on the laptop so it can read what's wrong (read-only, no admin):\n\n${command}\n\nThen open ${origin}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "Run Stetho on my laptop", text });
+        return;
+      }
+    } catch {
+      /* cancelled */
+    }
+    try {
+      await navigator.clipboard?.writeText(text);
+      setShareNote("Copied. Paste it into a message or email to yourself.");
+    } catch {
+      setShareNote("Copy the command above and send it to yourself.");
+    }
   }
 
   function reset(clearScan = true) {
@@ -487,8 +550,10 @@ export default function Home() {
     setAskBusy(false);
     askN.current = 0;
     liveBase.current = null;
+    setShareNote("");
     if (clearScan) {
       setScan(null);
+      setTri(null);
       setSample(null);
       setComplaint("");
       setHist([]);
@@ -504,6 +569,8 @@ export default function Home() {
   }
 
   const device = scan ? [scan.device?.manufacturer, scan.device?.model].filter(Boolean).join(" ") || "Your laptop" : "";
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const shareRows = useMemo(() => (before && scan && phase === "done" ? compare(before, scan) : []), [before, scan, phase]);
   const lastAi = [...updates].reverse().find((u) => u.source === "ai");
   const lastSmall = [...updates].reverse().find((u) => u.label !== "first screen");
   const latest = hist[hist.length - 1];
@@ -530,7 +597,7 @@ export default function Home() {
                     GitHub
                   </a>
                 </div>
-                <a className="btn light nav-cta" href="#cases">
+                <a className="btn light nav-cta" href="#quick">
                   Try it
                 </a>
                 <MobileMenu
@@ -557,9 +624,35 @@ export default function Home() {
               </h1>
               <div className="hero-side">
                 <p>
-                  Stetho reads your laptop's real sensors and logs (heat, battery wear, memory, crash events) and answers with a repair
-                  screen, not a wall of text. Fix it while the readings move live, then scan again to prove it worked.
+                  Tell Stetho the symptom and get a repair screen in seconds, not a wall of text. Then let the scanner read your laptop's real
+                  sensors and logs to prove the cause and the fix.
                 </p>
+                <div className="quick" id="quick">
+                  <label className="mono-label" htmlFor="quick-in">
+                    What's wrong with your laptop?
+                  </label>
+                  <form
+                    className="quick-row"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (triText.trim()) startTriage(symptomFromText(triText), triText);
+                    }}
+                  >
+                    <input id="quick-in" value={triText} onChange={(e) => setTriText(e.target.value)} placeholder="e.g. it shuts down during video calls" maxLength={200} />
+                    <button className="btn light" disabled={!triText.trim()}>
+                      Check <span aria-hidden>→</span>
+                    </button>
+                  </form>
+                  <div className="quick-chips">
+                    {SYMPTOM_IDS.map((id) => (
+                      <button key={id} onClick={() => startTriage(id)}>
+                        {SYMPTOMS[id].chip}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="quick-note">Works on any phone or computer · no install</span>
+                </div>
+                <div className="or-line mono-label">Or get proof from the laptop itself</div>
                 <div className="os-toggle" role="group" aria-label="Your laptop">
                   <button className={os === "windows" ? "on" : ""} onClick={() => setOs("windows")}>
                     Windows · PowerShell
@@ -726,6 +819,7 @@ export default function Home() {
                   <Renderer response={program} library={stethoLibrary} isStreaming={false} onAction={onAction} toolProvider={toolProvider} />
                 </div>
               )}
+              {hasScreen && phase === "done" && before && scan && !tri && <ShareFix device={device} rows={shareRows} url={origin} />}
               {hasScreen && (
                 <div className="ask">
                   <span className="mono-label c-cyan">Ask Stetho · the AI builds the answer into the screen</span>
@@ -759,6 +853,23 @@ export default function Home() {
             </div>
 
             <aside className="monitor">
+              {tri ? (
+                <div className="monitor-card noscan">
+                  <div className="monitor-head">
+                    <span className="mono-label c-light">Vitals monitor</span>
+                    <span className="live-pill">
+                      <i /> NO SCAN YET
+                    </span>
+                  </div>
+                  <div className="noscan-body">
+                    <div className="noscan-dash">— °C</div>
+                    <p>This is a quick check from your description. Run the 30-second scan on the laptop to see real temperatures, battery wear and crash logs here, live.</p>
+                    <button className="btn light" onClick={() => setShowRescan(true)}>
+                      Scan my laptop for proof
+                    </button>
+                  </div>
+                </div>
+              ) : (
               <div className="monitor-card">
                 <div className="monitor-head">
                   <span className="mono-label c-light">Vitals monitor</span>
@@ -788,6 +899,7 @@ export default function Home() {
                   {(liveState === "off" || liveState === "lost") && <>Run the scanner and keep its window open to stream live readings.</>}
                 </div>
               </div>
+              )}
 
               <div className="meter-card">
                 <span className="mono-label">OpenUI Lang on the wire</span>
@@ -834,18 +946,41 @@ export default function Home() {
       {showRescan && (
         <div className="modal" onClick={() => setShowRescan(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <span className="mono-label c-cyan">Follow-up scan</span>
-            <h2>Scan again to measure the fix</h2>
-            <p>Run the same command again in {os === "mac" ? "Terminal" : "PowerShell"}. Stetho compares the new readings with the first scan and shows the difference.</p>
+            <span className="mono-label c-cyan">{tri ? "Get the proof" : "Follow-up scan"}</span>
+            <h2>{tri ? "Let your laptop confirm it" : "Scan again to measure the fix"}</h2>
+            {tri ? (
+              <>
+                <p>
+                  On the laptop, open {os === "mac" ? "Terminal" : "PowerShell"} and paste this line. It's read-only and needs no admin. Stetho opens with real
+                  readings in place of the odds.
+                </p>
+                <div className="os-toggle light" role="group" aria-label="Your laptop">
+                  <button className={os === "windows" ? "on" : ""} onClick={() => setOs("windows")}>
+                    Windows
+                  </button>
+                  <button className={os === "mac" ? "on" : ""} onClick={() => setOs("mac")}>
+                    macOS
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p>Run the same command again in {os === "mac" ? "Terminal" : "PowerShell"}. Stetho compares the new readings with the first scan and shows the difference.</p>
+            )}
             <div className="cmd-box">
               <code>{command}</code>
               <button className="mini-btn" onClick={() => void navigator.clipboard?.writeText(command)}>
                 Copy
               </button>
             </div>
-            <div>
-              <button className="btn primary" onClick={() => setShowRescan(false)}>
-                Got it
+            {tri && shareNote && <p className="share-note">{shareNote}</p>}
+            <div className="actions">
+              {tri && (
+                <button className="btn primary" onClick={() => void sendToLaptop()}>
+                  Send to my laptop
+                </button>
+              )}
+              <button className={`btn ${tri ? "ghost" : "primary"}`} onClick={() => setShowRescan(false)}>
+                {tri ? "Close" : "Got it"}
               </button>
             </div>
           </div>
