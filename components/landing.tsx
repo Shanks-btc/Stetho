@@ -1,6 +1,52 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import {
+  Activity,
+  ClipboardList,
+  Cpu,
+  EyeOff,
+  FileSearch,
+  Gauge,
+  HelpCircle,
+  Link2,
+  ListOrdered,
+  Lock,
+  MessagesSquare,
+  MousePointerClick,
+  ScanLine,
+  ShieldCheck,
+  ShoppingCart,
+  SlidersHorizontal,
+  type LucideIcon,
+} from "lucide-react";
+
+/** Fades sections in as they scroll into view. Respects reduced motion. */
+export function RevealOnScroll() {
+  useEffect(() => {
+    const els = Array.from(document.querySelectorAll<HTMLElement>(".reveal:not(.in)"));
+    if (!("IntersectionObserver" in window) || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      els.forEach((e) => e.classList.add("in"));
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const en of entries) {
+          if (en.isIntersecting) {
+            en.target.classList.add("in");
+            io.unobserve(en.target);
+          }
+        }
+      },
+      { rootMargin: "0px 0px -8% 0px", threshold: 0.08 },
+    );
+    els.forEach((e) => io.observe(e));
+    return () => io.disconnect();
+  }, []);
+  return null;
+}
+
+const d = (i: number) => ({ ["--d" as string]: `${i * 70}ms` }) as React.CSSProperties;
 
 /* Static landing sections. The hero and the sample-machine list stay in page.tsx
    because they drive app state; everything here is presentational. */
@@ -39,6 +85,7 @@ export function TrustStrip() {
 export function Problem() {
   const pains = [
     {
+      ic: MessagesSquare,
       k: "Guesswork",
       t: "Chat answers guess",
       p: "Ask an AI why your laptop shuts down and you get a long list of every possible cause. None of it comes from your machine.",
@@ -46,6 +93,7 @@ export function Problem() {
       unit: "readings used",
     },
     {
+      ic: EyeOff,
       k: "Blind spots",
       t: "You can't describe what you can't see",
       p: "Temperatures, battery wear and crash logs are hidden inside the system. “It just turns off” is all most people can say.",
@@ -53,6 +101,7 @@ export function Problem() {
       unit: "days of logs nobody reads",
     },
     {
+      ic: HelpCircle,
       k: "No proof",
       t: "You never know if the fix worked",
       p: "You try five things from a forum thread and hope. There's no before and after, so the problem comes back and you start again.",
@@ -62,7 +111,7 @@ export function Problem() {
   ];
   return (
     <section className="section wrap" id="problem">
-      <div className="section-head">
+      <div className="section-head reveal">
         <div>
           <div className="eyebrow">01 — THE PROBLEM</div>
           <h2 className="display">
@@ -77,9 +126,14 @@ export function Problem() {
         </p>
       </div>
       <div className="pains">
-        {pains.map((x) => (
-          <div className="pain" key={x.k}>
-            <span className="mono-label c-red">{x.k}</span>
+        {pains.map((x, i) => (
+          <div className="pain reveal" key={x.k} style={d(i)}>
+            <div className="pain-top">
+              <span className="mono-label c-red">{x.k}</span>
+              <span className="pain-ic" aria-hidden>
+                <x.ic size={18} strokeWidth={1.75} />
+              </span>
+            </div>
             <div className="pain-stat">
               {x.stat}
               <small>{x.unit}</small>
@@ -89,7 +143,7 @@ export function Problem() {
           </div>
         ))}
       </div>
-      <div className="chatwall" aria-hidden>
+      <div className="chatwall reveal" aria-hidden>
         <div className="chatwall-q">Why does my laptop keep shutting down?</div>
         <div className="chatwall-a">
           There could be several reasons why your laptop shuts down unexpectedly. First, it may be overheating, which can happen if the vents are blocked. Second,
@@ -105,7 +159,7 @@ export function Problem() {
 export function HowItWorks() {
   return (
     <section className="section wrap" id="how">
-      <div className="section-head">
+      <div className="section-head reveal">
         <div>
           <div className="eyebrow">02 — THE SOLUTION</div>
           <h2 className="display">
@@ -120,21 +174,36 @@ export function HowItWorks() {
         </p>
       </div>
       <div className="steps">
-        <div className="step-card">
-          <div className="step-num">01</div>
+        <div className="step-card reveal" style={d(0)}>
+          <div className="step-top">
+            <div className="step-num">01</div>
+            <span className="step-ic" aria-hidden>
+              <ScanLine size={22} strokeWidth={1.6} />
+            </span>
+          </div>
           <h3>Scan the machine</h3>
           <p>
             One line in PowerShell or Terminal reads battery wear, memory, disk, startup apps and 14 days of shutdown causes (on Windows also temperature and
             throttling).
           </p>
         </div>
-        <div className="step-card">
-          <div className="step-num">02</div>
+        <div className="step-card reveal" style={d(1)}>
+          <div className="step-top">
+            <div className="step-num">02</div>
+            <span className="step-ic" aria-hidden>
+              <Gauge size={22} strokeWidth={1.6} />
+            </span>
+          </div>
           <h3>Read the screen</h3>
           <p>Live gauges, ranked causes with evidence, and what the scan ruled out. One tap answers what sensors can't see.</p>
         </div>
-        <div className="step-card">
-          <div className="step-num">03</div>
+        <div className="step-card reveal" style={d(2)}>
+          <div className="step-top">
+            <div className="step-num">03</div>
+            <span className="step-ic" aria-hidden>
+              <Activity size={22} strokeWidth={1.6} />
+            </span>
+          </div>
           <h3>Fix while it watches</h3>
           <p>Readings stream live while you work. Steps tick themselves when the numbers confirm them. Scan again and see the difference.</p>
         </div>
@@ -143,21 +212,21 @@ export function HowItWorks() {
   );
 }
 
-const FEATURES = [
-  { i: "◎", t: "Real readings, not guesses", p: "Temperature, battery wear and cycles, memory, disk, startup apps, throttling and every recent shutdown, read from the machine." },
-  { i: "≡", t: "Ranked causes with evidence", p: "Each likely cause shows the readings behind it, and the causes the scan ruled out are crossed off so you stop worrying about them." },
-  { i: "?", t: "One question, one tap", p: "When sensors can't see something, like where the laptop sits, Stetho asks once. Your tap confirms the cause and updates only what changed." },
-  { i: "◉", t: "Live vitals, self-ticking steps", p: "The scanner keeps a private link open, so the monitor moves while you work and steps tick themselves when the readings prove them done." },
-  { i: "✦", t: "Ask anything", p: "“Can I charge it overnight?” The AI answers inside the screen with a verdict, a checklist against your readings and any warning." },
-  { i: "$", t: "Parts with real prices", p: "If a part is needed, Stetho's agent finds a shopping endpoint through Monid and brings back real listings and prices." },
-  { i: "↗", t: "Technician handoff", p: "Need a repair shop? Stetho writes a one-page note with the readings and what you already tried, so you walk in with facts." },
-  { i: "⇄", t: "Beginner or Expert", p: "Switch the language of every screen between plain words and the technical detail, without losing your place." },
+const FEATURES: { i: LucideIcon; t: string; p: string }[] = [
+  { i: Cpu, t: "Real readings, not guesses", p: "Temperature, battery wear and cycles, memory, disk, startup apps, throttling and every recent shutdown, read from the machine." },
+  { i: ListOrdered, t: "Ranked causes with evidence", p: "Each likely cause shows the readings behind it, and the causes the scan ruled out are crossed off so you stop worrying about them." },
+  { i: MousePointerClick, t: "One question, one tap", p: "When sensors can't see something, like where the laptop sits, Stetho asks once. Your tap confirms the cause and updates only what changed." },
+  { i: Activity, t: "Live vitals, self-ticking steps", p: "The scanner keeps a private link open, so the monitor moves while you work and steps tick themselves when the readings prove them done." },
+  { i: MessagesSquare, t: "Ask anything", p: "“Can I charge it overnight?” The AI answers inside the screen with a verdict, a checklist against your readings and any warning." },
+  { i: ShoppingCart, t: "Parts with real prices", p: "If a part is needed, Stetho's agent finds a shopping endpoint through Monid and brings back real listings and prices." },
+  { i: ClipboardList, t: "Technician handoff", p: "Need a repair shop? Stetho writes a one-page note with the readings and what you already tried, so you walk in with facts." },
+  { i: SlidersHorizontal, t: "Beginner or Expert", p: "Switch the language of every screen between plain words and the technical detail, without losing your place." },
 ];
 
 export function Features() {
   return (
     <section className="section wrap" id="features">
-      <div className="section-head">
+      <div className="section-head reveal">
         <div>
           <div className="eyebrow">03 — FEATURES</div>
           <h2 className="display">
@@ -169,10 +238,10 @@ export function Features() {
         <p>Built for people who aren't technicians, and detailed enough for people who are.</p>
       </div>
       <div className="features">
-        {FEATURES.map((f) => (
-          <div className="feature" key={f.t}>
+        {FEATURES.map((f, i) => (
+          <div className="feature reveal" key={f.t} style={d(i % 4)}>
             <span className="feature-ic" aria-hidden>
-              {f.i}
+              <f.i size={20} strokeWidth={1.75} />
             </span>
             <h3>{f.t}</h3>
             <p>{f.p}</p>
@@ -186,7 +255,7 @@ export function Features() {
 export function Screens() {
   return (
     <section className="section wrap" id="screens">
-      <div className="section-head">
+      <div className="section-head reveal">
         <div>
           <div className="eyebrow">04 — THE SCREENS</div>
           <h2 className="display">
@@ -197,7 +266,7 @@ export function Screens() {
         </div>
         <p>Every one of these is composed by the AI in OpenUI Lang from your scan. You tap and click; you don't scroll through a paragraph.</p>
       </div>
-      <div className="bento">
+      <div className="bento reveal">
         <figure className="shot s-wide">
           <img src="/shots/diagnosis.jpg" alt="Stetho diagnosis screen with vitals gauges and an overheating verdict at 78% confidence" />
           <figcaption>
@@ -251,7 +320,7 @@ export function Compare() {
   const cell = (v: boolean | string) => (v === true ? <span className="yes">✓</span> : v === false ? <span className="no">—</span> : v === "Sometimes" ? <span className="txt">Some<span className="lg">times</span></span> : <span className="txt">{v}</span>);
   return (
     <section className="section wrap" id="why">
-      <div className="section-head">
+      <div className="section-head reveal">
         <div>
           <div className="eyebrow">06 — WHY STETHO</div>
           <h2 className="display">
@@ -262,7 +331,7 @@ export function Compare() {
         </div>
         <p>A chat window can only guess. A forum thread is someone else's laptop. A repair shop starts from zero. Stetho starts from your readings.</p>
       </div>
-      <div className="cmp-wrap">
+      <div className="cmp-wrap reveal">
         <table className="cmp">
           <thead>
             <tr>
@@ -304,8 +373,8 @@ export function Numbers() {
   return (
     <section className="numbers">
       <div className="wrap numbers-in">
-        {n.map((x) => (
-          <div className="num" key={x.k}>
+        {n.map((x, i) => (
+          <div className="num reveal" key={x.k} style={d(i)}>
             <div className="num-v">{x.v}</div>
             <div className="mono-label c-light">{x.k}</div>
             <p>{x.p}</p>
@@ -318,10 +387,10 @@ export function Numbers() {
 
 export function Privacy() {
   const items = [
-    { t: "Read-only", p: "The scanner only reads. It installs nothing, changes no settings and needs no admin or sudo." },
-    { t: "You can read it first", p: "The whole scanner is one short script. Open it in your browser before you run it." },
-    { t: "Your scan stays in the link", p: "Results travel in the page link. Only a compact summary goes to the AI, and only when you start the diagnosis." },
-    { t: "A private live link", p: "Live readings come from 127.0.0.1 behind a random token, and the link closes by itself after 45 minutes." },
+    { ic: ShieldCheck, t: "Read-only", p: "The scanner only reads. It installs nothing, changes no settings and needs no admin or sudo." },
+    { ic: FileSearch, t: "You can read it first", p: "The whole scanner is one short script. Open it in your browser before you run it." },
+    { ic: Link2, t: "Your scan stays in the link", p: "Results travel in the page link. Only a compact summary goes to the AI, and only when you start the diagnosis." },
+    { ic: Lock, t: "A private live link", p: "Live readings come from 127.0.0.1 behind a random token, and the link closes by itself after 45 minutes." },
   ];
   return (
     <section className="section wrap" id="privacy">
@@ -341,9 +410,11 @@ export function Privacy() {
           </a>
         </div>
         <ul>
-          {items.map((x) => (
-            <li key={x.t}>
-              <span className="pv-dot" />
+          {items.map((x, i) => (
+            <li key={x.t} className="reveal" style={d(i)}>
+              <span className="pv-ic" aria-hidden>
+                <x.ic size={18} strokeWidth={1.75} />
+              </span>
               <div>
                 <b>{x.t}</b>
                 <p>{x.p}</p>
@@ -378,7 +449,7 @@ export function Faq() {
             <span className="display-2">run it.</span>
           </h2>
         </div>
-        <div className="faq">
+        <div className="faq reveal">
           {FAQ.map(([q, a], i) => (
             <details key={q} open={i === 0}>
               <summary>
@@ -397,7 +468,7 @@ export function Faq() {
 export function FinalCta({ command, onCopy }: { command: string; onCopy: () => void }) {
   return (
     <section className="cta">
-      <div className="cta-in">
+      <div className="cta-in reveal">
         <div className="eyebrow cta-eye">
           <span className="status-dot" /> READY WHEN YOU ARE
         </div>

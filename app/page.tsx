@@ -4,7 +4,7 @@ import { HostContext, stethoLibrary, type StethoHost } from "@/components/stetho
 import { ScannerRing, Trace, toneFor } from "@/components/visuals";
 import { ShareFix } from "@/components/share-card";
 import { compare } from "@/lib/analyze";
-import { Compare, Faq, Features, FinalCta, HowItWorks, MobileMenu, Numbers, Privacy, Problem, Screens, SiteFooter, TrustStrip } from "@/components/landing";
+import { Compare, Faq, Features, FinalCta, HowItWorks, MobileMenu, Numbers, Privacy, Problem, RevealOnScroll, Screens, SiteFooter, TrustStrip } from "@/components/landing";
 import type { Mode, StethoEvent } from "@/lib/events";
 import { initialScreen, patchFor } from "@/lib/fallback";
 import { fixesFor, type CauseIdLike } from "@/lib/fixes";
@@ -699,7 +699,7 @@ export default function Home() {
           <Screens />
 
           <section className="section wrap" id="cases">
-            <div className="section-head">
+            <div className="section-head reveal">
               <div>
                 <div className="eyebrow">05 — TRY IT NOW</div>
                 <h2 className="display">
@@ -712,7 +712,7 @@ export default function Home() {
             </div>
             <div className="cases">
               {SAMPLES.map((s, i) => (
-                <button key={s.id} className="case" onClick={() => startSample(s)}>
+                <button key={s.id} className="case reveal" style={{ ["--d" as string]: `${i * 70}ms` } as React.CSSProperties} onClick={() => startSample(s)}>
                   <span className="case-idx">{String(i + 1).padStart(2, "0")}</span>
                   <span className="case-name">
                     {s.label}
@@ -731,6 +731,7 @@ export default function Home() {
           <Faq />
           <FinalCta command={command} onCopy={() => void navigator.clipboard?.writeText(command)} />
           <SiteFooter mark={<BrandMark />} />
+          <RevealOnScroll />
         </>
       )}
 
