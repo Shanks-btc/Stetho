@@ -936,7 +936,7 @@ export default function Home() {
                       {monid.spend ? (
                         <>
                           {" "}
-                          · <b>${monid.spend.toFixed(3)}</b> spent
+                          · <b>${monid.spend < 0.01 ? monid.spend.toFixed(5).replace(/0+$/, "") : monid.spend.toFixed(3)}</b> spent
                         </>
                       ) : null}
                     </>
