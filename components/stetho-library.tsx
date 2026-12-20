@@ -194,7 +194,7 @@ const CheckCard = defineComponent({
     const picked = host?.answers[p.id];
     return (
       <div className="panel check">
-        <span className="mono-label c-cyan">One question · the scan can't see this</span>
+        <span className="mono-label c-cyan">One question · one tap</span>
         <div className="check-q">{p.question}</div>
         <div className="options">
           {(p.options ?? []).map((o) => (

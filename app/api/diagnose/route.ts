@@ -224,6 +224,7 @@ async function refine(req: Request, body: Body, scan: Scan, before: Scan | undef
 }
 
 function platformLine(scan: Scan) {
+  if (scan.triage && !scan.device?.platform) return "PLATFORM: not known yet. Don't name an operating system.";
   return scan.device?.platform === "mac"
     ? "PLATFORM: macOS. Use macOS apps and System Settings paths (Activity Monitor, Login Items, Low Power Mode). Never mention Windows tools."
     : "PLATFORM: Windows. Use Windows tools and Settings paths.";

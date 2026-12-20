@@ -501,7 +501,7 @@ export default function Home() {
   function startTriage(symptom: TriageId, text?: string) {
     reset(false);
     setSample(null);
-    const t: TriageState = { symptom, complaint: (text?.trim() || SYMPTOMS[symptom].complaint).slice(0, 200), answers: {}, platform: os };
+    const t: TriageState = { symptom, complaint: (text?.trim() || SYMPTOMS[symptom].complaint).slice(0, 200), answers: {}, platform: os === "mac" && /Macintosh/.test(navigator.userAgent) ? "mac" : /Windows/.test(navigator.userAgent) ? "windows" : undefined };
     const sc = triageScan(t);
     setTri(t);
     setScan(sc);
