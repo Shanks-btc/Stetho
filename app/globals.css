@@ -81,7 +81,7 @@ code, pre, kbd { font-family: var(--mono); }
 .hero-grid { position: relative; z-index: 2; flex: 1; display: grid; grid-template-columns: 1.05fr 0.95fr; align-items: end; gap: 40px; padding: 110px 48px 40px; }
 .hero h1 { font-weight: 300; font-size: clamp(44px, 6.6vw, 96px); line-height: 0.95; letter-spacing: -0.05em; margin: 0; }
 .hero h1 span { color: rgba(170, 214, 224, 0.62); }
-.hero-side { align-self: end; max-width: 460px; justify-self: end; padding: 22px; border-radius: 20px; background: rgba(8, 28, 39, 0.55); border: 1px solid rgba(170, 236, 242, 0.14); backdrop-filter: blur(18px) saturate(1.2); -webkit-backdrop-filter: blur(18px) saturate(1.2); }
+.hero-side { align-self: end; max-width: 460px; justify-self: end; padding: 22px; border-radius: 20px; background: rgba(8, 28, 39, 0.82); border: 1px solid rgba(170, 236, 242, 0.14); backdrop-filter: blur(18px) saturate(1.2); -webkit-backdrop-filter: blur(18px) saturate(1.2); }
 .hero .mini-btn { color: var(--navy); background: #fff; border-color: #fff; }
 .hero-side p { color: rgba(220, 238, 244, 0.78); line-height: 1.6; font-size: 15.5px; margin: 0 0 22px; }
 .hero-cmd { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 16px; border-radius: 12px; background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.16); backdrop-filter: blur(10px); }
