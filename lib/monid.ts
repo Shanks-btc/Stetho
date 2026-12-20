@@ -32,7 +32,7 @@ async function monid<T>(path: string, init: RequestInit & { json?: unknown } = {
     method: init.json ? "POST" : "GET",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: init.json ? JSON.stringify(init.json) : undefined,
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(init.json && path === "/run" ? 25000 : 12000),
   });
   const data = (await res.json().catch(() => ({}))) as T;
   return { status: res.status, data };
@@ -78,8 +78,16 @@ async function agent<T>(opts: {
       const insp = await monid<Record<string, unknown>>("/inspect", { json: { provider: c.provider, endpoint: c.endpoint } });
       const schema = findSchema(insp.data);
       trace.push(`inspect ${c.providerName ?? c.provider}${c.endpoint}`);
-      const input = (await fillWithModel(schema, opts.goal)) ?? fillHeuristic(schema, opts.query);
+      // simple, predictable fill first when the schema has an obvious query field; the model fills anything else
+      const heur = fillHeuristic(schema, opts.query);
+      const obvious = hasQueryField(schema);
+      let input = obvious ? heur : ((await fillWithModel(schema, opts.goal)) ?? heur);
       let run = await monid<Record<string, unknown>>("/run", { json: { provider: c.provider, endpoint: c.endpoint, input } });
+      if (run.status >= 400 && run.status < 500) {
+        trace.push(`run → ${run.status}, retrying with ${obvious ? "a model-filled" : "a rule-filled"} input`);
+        input = obvious ? ((await fillWithModel(schema, opts.goal)) ?? heur) : heur;
+        run = await monid<Record<string, unknown>>("/run", { json: { provider: c.provider, endpoint: c.endpoint, input } });
+      }
       if (run.status === 202 && run.data.runId) {
         const id = String(run.data.runId);
         for (let i = 0; i < 12; i++) {
@@ -238,6 +246,11 @@ async function fillWithModel(schema: Record<string, unknown>, goal: string) {
     "You fill API inputs. Reply with one JSON object only, valid for the given JSON schema. Keep results small (max 5 items). Prefer the US.",
     `Schema: ${JSON.stringify(schema).slice(0, 4000)}\nGoal: ${goal}`,
   );
+}
+
+function hasQueryField(schema: Record<string, unknown>) {
+  const props = (schema.properties as Record<string, unknown>) ?? {};
+  return Object.keys(props).some((k) => /(query|search|keyword|term|^q$)/i.test(k));
 }
 
 function fillHeuristic(schema: Record<string, unknown>, query: string) {
