@@ -46,3 +46,17 @@ test("free text maps to a symptom", () => {
   assert.equal(symptomFromText("fan is so loud"), "hot");
   assert.equal(symptomFromText("blue screen every day"), "crash");
 });
+
+test("owner reports normalize from search output and drop links without a URL", async () => {
+  const { normalizeReports } = await import("../lib/monid");
+  const r = normalizeReports({
+    search_metadata: {},
+    organic_results: [
+      { title: "HP Pavilion shuts down when hot - fixed by cleaning fan", link: "https://www.reddit.com/r/techsupport/x", snippet: "Blew out the vents and it stopped.", source: "Reddit" },
+      { title: "No link entry" },
+    ],
+  });
+  assert.equal(r.length, 1);
+  assert.equal(r[0].site, "Reddit");
+  assert.match(r[0].snippet ?? "", /vents/);
+});

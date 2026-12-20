@@ -16,13 +16,6 @@ export interface Part {
   image?: string;
 }
 
-export interface PartsResult {
-  items: Part[];
-  source: string;
-  trace: string[];
-  live: boolean;
-}
-
 interface DiscoverResult {
   provider: string;
   providerName?: string;
@@ -45,34 +38,47 @@ async function monid<T>(path: string, init: RequestInit & { json?: unknown } = {
   return { status: res.status, data };
 }
 
-const cache = new Map<string, { at: number; result: PartsResult }>();
+export interface AgentResult<T> {
+  items: T[];
+  source: string;
+  trace: string[];
+  live: boolean;
+  /** what the paid call cost, when Monid reports it */
+  cost?: number;
+}
 
-export async function findParts(part: string, device = ""): Promise<PartsResult> {
-  const query = [part, device].filter(Boolean).join(" ").trim();
-  if (!(process.env.MONID_API_KEY || process.env.monidapi || process.env.MONIDAPI)) return searchLinks(query, ["MONID_API_KEY not set: showing store searches instead of live listings"]);
-  const hit = cache.get(query);
-  if (hit && Date.now() - hit.at < 30 * 60_000) return hit.result;
+const hasKey = () => !!(process.env.MONID_API_KEY || process.env.monidapi || process.env.MONIDAPI);
+const cache = new Map<string, { at: number; result: AgentResult<unknown> }>();
 
+/**
+ * The general Monid agent: discover an endpoint for a goal, inspect its input
+ * schema, fill the input (model first, heuristics as backup), run it (polling
+ * async runs), and normalize the output. Tries up to three endpoints.
+ */
+async function agent<T>(opts: {
+  key: string;
+  discover: string;
+  rank: (c: DiscoverResult) => number;
+  goal: string;
+  query: string;
+  normalize: (output: unknown) => T[];
+  max: number;
+  fallback: (trace: string[]) => AgentResult<T>;
+}): Promise<AgentResult<T>> {
+  if (!hasKey()) return opts.fallback(["Monid key not set: showing searches instead of live results"]);
+  const hit = cache.get(opts.key);
+  if (hit && Date.now() - hit.at < 30 * 60_000) return hit.result as AgentResult<T>;
   const trace: string[] = [];
   try {
-    // 1. discover
-    const disc = await monid<{ results?: DiscoverResult[] }>("/discover", {
-      json: { query: "search products and prices on Amazon or online shopping", limit: 10 },
-    });
-    const candidates = (disc.data.results ?? []).sort((a, b) => rank(b) - rank(a));
-    trace.push(`discover → ${candidates.length} endpoints`);
-    if (!candidates.length) throw new Error("no shopping endpoint found");
-
+    const disc = await monid<{ results?: DiscoverResult[] }>("/discover", { json: { query: opts.discover, limit: 10 } });
+    const candidates = (disc.data.results ?? []).sort((a, b) => opts.rank(b) - opts.rank(a));
+    trace.push(`discover “${opts.discover}” → ${candidates.length} endpoints`);
+    if (!candidates.length) throw new Error("no endpoint found");
     for (const c of candidates.slice(0, 3)) {
-      // 2. inspect
       const insp = await monid<Record<string, unknown>>("/inspect", { json: { provider: c.provider, endpoint: c.endpoint } });
       const schema = findSchema(insp.data);
-      trace.push(`inspect ${c.provider}${c.endpoint}`);
-
-      // 3. fill input
-      const input = (await fillWithModel(schema, query)) ?? fillHeuristic(schema, query);
-
-      // 4. run (+ poll if async)
+      trace.push(`inspect ${c.providerName ?? c.provider}${c.endpoint}`);
+      const input = (await fillWithModel(schema, opts.goal)) ?? fillHeuristic(schema, opts.query);
       let run = await monid<Record<string, unknown>>("/run", { json: { provider: c.provider, endpoint: c.endpoint, input } });
       if (run.status === 202 && run.data.runId) {
         const id = String(run.data.runId);
@@ -83,25 +89,130 @@ export async function findParts(part: string, device = ""): Promise<PartsResult>
           if (["COMPLETED", "FAILED", "BLOCKED", "STOPPED", "TIMED_OUT"].includes(st)) break;
         }
       }
-      const items = normalize(run.data.output).slice(0, 4);
-      const cost = run.data.price as { amount?: { value?: number } } | undefined;
-      trace.push(`run → ${String(run.data.status ?? run.status)}, ${items.length} items`);
+      const items = opts.normalize(run.data.output).slice(0, opts.max);
+      const price = (run.data.price as { amount?: { value?: number } } | undefined)?.amount?.value ?? c.price?.amount?.value;
+      trace.push(`run → ${String(run.data.status ?? run.status).toLowerCase()}, ${items.length} results${price != null ? ` · $${price}` : ""}`);
       if (items.length) {
-        const result: PartsResult = {
+        const result: AgentResult<T> = {
           items,
-          source: `Live via Monid · ${c.providerName ?? c.provider}${c.endpoint}${cost?.amount?.value != null ? ` · $${cost.amount.value} per call` : ""}`,
+          source: `Live via Monid · ${c.providerName ?? c.provider}${c.endpoint}${price != null ? ` · $${price} per call` : ""}`,
           trace,
           live: true,
+          cost: price ?? undefined,
         };
-        cache.set(query, { at: Date.now(), result });
+        cache.set(opts.key, { at: Date.now(), result });
         return result;
       }
     }
-    throw new Error("endpoints returned no products");
+    throw new Error("endpoints returned nothing usable");
   } catch (err) {
     trace.push(`fallback: ${(err as Error).message}`);
-    return searchLinks(query, trace);
+    return opts.fallback(trace);
   }
+}
+
+export type PartsResult = AgentResult<Part>;
+
+export async function findParts(part: string, device = ""): Promise<PartsResult> {
+  const query = [part, device].filter(Boolean).join(" ").trim();
+  return agent<Part>({
+    key: `parts:${query}`,
+    discover: "search products and prices on Amazon or online shopping",
+    rank,
+    goal: `find products to buy for: "${query}"`,
+    query,
+    normalize,
+    max: 4,
+    fallback: (trace) => searchLinks(query, trace),
+  });
+}
+
+// ── field reports: what other owners found ─────────────────────────────────
+export interface Report {
+  title: string;
+  snippet?: string;
+  url?: string;
+  site?: string;
+}
+
+const SYMPTOM_PHRASE: Record<string, string> = {
+  shutdown: "shuts down randomly",
+  battery: "battery dies fast",
+  slow: "slow freezing",
+  hot: "overheating fan loud",
+  crash: "blue screen crash",
+  charge: "not charging",
+  general: "problems",
+};
+
+export async function findReports(device: string, symptom: string): Promise<AgentResult<Report>> {
+  const generic = !device || /your laptop/i.test(device);
+  const phrase = SYMPTOM_PHRASE[symptom] ?? symptom;
+  const query = `${generic ? "laptop" : device} ${phrase} fix`.trim();
+  return agent<Report>({
+    key: `reports:${query}`,
+    discover: "google web search results",
+    rank: rankSearch,
+    goal: `web search (Google, about 5 results) for: "${query}"`,
+    query,
+    normalize: normalizeReports,
+    max: 4,
+    fallback: (trace) => forumLinks(query, trace),
+  });
+}
+
+function rankSearch(c: DiscoverResult) {
+  const text = `${c.endpoint} ${c.description ?? ""} ${(c.tags ?? []).join(" ")}`.toLowerCase();
+  let s = c.score ?? 0;
+  if (/google/.test(text)) s += 0.4;
+  if (/web search|search engine|serp|organic/.test(text)) s += 0.4;
+  if (/news|image|video|map|shopping|scholar|job|flight|hotel|trend|autocomplete/.test(text)) s -= 0.5;
+  return s;
+}
+
+export function normalizeReports(output: unknown): Report[] {
+  let list: unknown = output;
+  for (let i = 0; i < 3 && list && !Array.isArray(list) && typeof list === "object"; i++) {
+    const o = list as Record<string, unknown>;
+    list = pick(o, ["organic_results", "organicResults", "results", "items", "data", "webPages"]) ?? null;
+    if (list && !Array.isArray(list) && typeof list === "object" && "value" in (list as object)) list = (list as Record<string, unknown>).value;
+  }
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((x): x is Record<string, unknown> => !!x && typeof x === "object")
+    .map((o) => {
+      const url = (pick(o, ["link", "url", "href"]) as string) ?? undefined;
+      let site = String(pick(o, ["source", "displayed_link", "displayedUrl", "domain"]) ?? "");
+      if (!site && url) {
+        try {
+          site = new URL(url).hostname.replace(/^www\./, "");
+        } catch {
+          /* ignore */
+        }
+      }
+      const title = String(pick(o, ["title", "name"]) ?? "").trim();
+      const snippet = String(pick(o, ["snippet", "description", "content"]) ?? "").trim();
+      return {
+        title: title.length > 100 ? `${title.slice(0, 97)}…` : title,
+        snippet: snippet ? (snippet.length > 180 ? `${snippet.slice(0, 177)}…` : snippet) : undefined,
+        url,
+        site: site.replace(/^https?:\/\//, "").split(/[ ›/]/)[0] || undefined,
+      };
+    })
+    .filter((r) => r.title && r.url && /^https?:/.test(r.url));
+}
+
+function forumLinks(query: string, trace: string[]): AgentResult<Report> {
+  const q = encodeURIComponent(query);
+  return {
+    items: [
+      { title: `Search Reddit for “${query}”`, site: "reddit.com", url: `https://www.reddit.com/search/?q=${q}` },
+      { title: `Search the web for “${query}”`, site: "google.com", url: `https://www.google.com/search?q=${q}` },
+    ],
+    source: "Searches (live reports need Monid)",
+    trace,
+    live: false,
+  };
 }
 
 function rank(c: DiscoverResult) {
@@ -122,10 +233,10 @@ function findSchema(insp: Record<string, unknown>): Record<string, unknown> {
   return insp;
 }
 
-async function fillWithModel(schema: Record<string, unknown>, query: string) {
+async function fillWithModel(schema: Record<string, unknown>, goal: string) {
   return chatJSON<Record<string, unknown>>(
-    "You fill API inputs. Reply with one JSON object only, valid for the given JSON schema. Keep results small (max 5 items). Prefer the US store.",
-    `Schema: ${JSON.stringify(schema).slice(0, 4000)}\nGoal: find products to buy for: "${query}"`,
+    "You fill API inputs. Reply with one JSON object only, valid for the given JSON schema. Keep results small (max 5 items). Prefer the US.",
+    `Schema: ${JSON.stringify(schema).slice(0, 4000)}\nGoal: ${goal}`,
   );
 }
 
@@ -186,7 +297,7 @@ export function normalize(output: unknown): Part[] {
 }
 
 /** Honest fallback: store searches, no made-up prices. */
-function searchLinks(query: string, trace: string[]): PartsResult {
+function searchLinks(query: string, trace: string[]): AgentResult<Part> {
   const q = encodeURIComponent(query);
   return {
     items: [

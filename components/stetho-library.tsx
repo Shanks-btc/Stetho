@@ -9,7 +9,7 @@ import {
 } from "@openuidev/react-lang";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { z } from "zod/v4";
-import { ACTION_SPECS, SPECS, type CauseItem, type CheckItem, type CompareRow, type FixStepItem, type OptionItem, type PartItem, type VitalItem } from "@/lib/schema";
+import { ACTION_SPECS, SPECS, type CauseItem, type CheckItem, type CompareRow, type FixStepItem, type OptionItem, type PartItem, type ReportItem, type VitalItem } from "@/lib/schema";
 
 // ── Host bridge: components talk to the page through this ──────────────────
 export interface StethoHost {
@@ -344,7 +344,7 @@ const Callout = defineComponent({
 const PartsCard = defineComponent({
   ...spec("PartsCard"),
   component: ({ props }) => {
-    const p = props as { title: string; items?: Props<typeof PartItem>[]; source?: string };
+    const p = props as { title: string; items?: Props<typeof PartItem>[]; source?: string; trace?: string[] };
     const items = (p.items ?? []).filter((x) => x && x.title);
     return (
       <div className="panel parts">
@@ -379,6 +379,70 @@ const PartsCard = defineComponent({
           </ul>
         )}
         {p.source ? <div className="source">{p.source}</div> : null}
+        <AgentTrail trace={p.trace} />
+      </div>
+    );
+  },
+});
+
+/** The Monid agent's steps, so you can see how a result was found. */
+function AgentTrail({ trace }: { trace?: string[] }) {
+  const steps = (trace ?? []).filter(Boolean);
+  if (!steps.length) return null;
+  return (
+    <details className="agent-trail">
+      <summary>
+        <span className="mono-label">How the agent found this</span>
+        <span className="agent-steps">{steps.length} steps</span>
+      </summary>
+      <ol>
+        {steps.map((t, i) => {
+          const [verb, ...rest] = t.split(" ");
+          return (
+            <li key={i}>
+              <b>{verb}</b> {rest.join(" ")}
+            </li>
+          );
+        })}
+      </ol>
+    </details>
+  );
+}
+
+// ── FieldReports ───────────────────────────────────────────────────────────
+const FieldReports = defineComponent({
+  ...spec("FieldReports"),
+  component: ({ props }) => {
+    const p = props as { title: string; items?: Props<typeof ReportItem>[]; source?: string; trace?: string[] };
+    const items = (p.items ?? []).filter((x) => x && x.title);
+    return (
+      <div className="panel reports">
+        <div className="panel-head row">
+          <div>
+            <span className="mono-label">Field reports · searched by Stetho's agent</span>
+            <h2>{p.title}</h2>
+          </div>
+          <span className="tag t-cyan">Monid</span>
+        </div>
+        {items.length === 0 ? (
+          <div className="parts-loading">
+            <span className="scan-dot" /> Discovering a search endpoint and reading what others found…
+          </div>
+        ) : (
+          <ul className="report-list">
+            {items.map((it, i) => (
+              <li key={i}>
+                <a href={it.url} target="_blank" rel="noreferrer">
+                  <span className="report-site">{it.site ?? "web"}</span>
+                  <span className="report-title">{it.title}</span>
+                  {it.snippet ? <span className="report-snip">{it.snippet}</span> : null}
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
+        {p.source ? <div className="source">{p.source}</div> : null}
+        <AgentTrail trace={p.trace} />
       </div>
     );
   },
@@ -560,7 +624,7 @@ const Button = defineComponent({
 });
 
 export const stethoLibrary = createLibrary({
-  components: [Screen, Vitals, CauseBoard, CheckCard, Verdict, FixPlan, Evidence, Callout, PartsCard, BeforeAfter, Handoff, Answers, Answer, Checklist, Options, Actions, Button],
+  components: [Screen, Vitals, CauseBoard, CheckCard, Verdict, FixPlan, Evidence, Callout, PartsCard, FieldReports, BeforeAfter, Handoff, Answers, Answer, Checklist, Options, Actions, Button],
   actions: ACTION_SPECS.map((a) => defineAction(a)),
   root: "Screen",
 });

@@ -43,6 +43,13 @@ export const PartItem = z.object({
   image: z.string().optional(),
 });
 
+export const ReportItem = z.object({
+  title: z.string(),
+  snippet: z.string().optional(),
+  url: z.string().optional(),
+  site: z.string().optional(),
+});
+
 export const CompareRow = z.object({
   metric: z.string(),
   before: z.string(),
@@ -133,11 +140,23 @@ export const SPECS: ComponentSpec[] = [
   {
     name: "PartsCard",
     description:
-      "Parts to buy, filled by the findParts query. Pass the query result fields: PartsCard(title, parts.items, parts.source).",
+      "Parts to buy, filled by the findParts query. Pass the query result fields: PartsCard(title, parts.items, parts.source, parts.trace).",
     props: z.object({
       title: z.string(),
       items: z.array(PartItem),
       source: z.string().optional(),
+      trace: z.array(z.string()).optional(),
+    }),
+  },
+  {
+    name: "FieldReports",
+    description:
+      "What other owners of this model found, filled by the fieldReports query (Stetho's agent searches the web through Monid). Pass the query result fields: FieldReports(title, reports.items, reports.source, reports.trace).",
+    props: z.object({
+      title: z.string(),
+      items: z.array(ReportItem),
+      source: z.string().optional(),
+      trace: z.array(z.string()).optional(),
     }),
   },
   {
@@ -214,6 +233,21 @@ export const FIND_PARTS_TOOL = {
   outputSchema: {
     type: "object",
     properties: { items: { type: "array" }, source: { type: "string" } },
+  },
+  annotations: { readOnlyHint: true },
+};
+
+export const FIELD_REPORTS_TOOL = {
+  name: "fieldReports",
+  description: "Searches the web through Monid for what other owners of this laptop model report about this symptom.",
+  inputSchema: {
+    type: "object",
+    properties: { device: { type: "string" }, symptom: { type: "string" } },
+    required: ["symptom"],
+  },
+  outputSchema: {
+    type: "object",
+    properties: { items: { type: "array" }, source: { type: "string" }, trace: { type: "array" } },
   },
   annotations: { readOnlyHint: true },
 };

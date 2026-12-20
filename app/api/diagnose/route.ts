@@ -184,7 +184,7 @@ async function refine(req: Request, body: Body, scan: Scan, before: Scan | undef
       "Improve this screen for this specific person and moment. Reply with a PATCH: only statements you change.",
       "Make the wording specific to their complaint and their readings (name their apps, their numbers, their situation).",
       "Keep every number, likelihood, step id, statement name and the root structure unless the event requires a change.",
-      "Do not touch parts, liveNote, asks, or Query statements. 2 to 5 statements is ideal.",
+      "Do not touch parts, partsCard, reports, field, liveNote, asks, or Query statements. 2 to 5 statements is ideal.",
     ].join(" "),
   ]
     .filter(Boolean)

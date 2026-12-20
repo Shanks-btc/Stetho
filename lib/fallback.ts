@@ -62,12 +62,21 @@ function evidenceStmt(scan: Scan) {
   return `evidence = Evidence("Straight from your laptop", ${q(lines)})`;
 }
 
+/** What other owners report: Stetho's agent searches the web through Monid. */
+export function fieldStmts(device: string, symptom: string) {
+  const generic = !device || /your laptop/i.test(device);
+  return [
+    `reports = Query("fieldReports", ${q({ device: generic ? "" : device, symptom })}, {items: [], source: "", trace: []})`,
+    `field = FieldReports(${q(generic ? "What others with this problem found" : `What other ${device} owners report`)}, reports.items, reports.source, reports.trace)`,
+  ];
+}
+
 /** Full first screen. */
 export function initialScreen(scan: Scan, complaint: string, mode: Mode): string {
   const a = analyze(scan, complaint);
   const top = a.causes[0];
   const ev = mode === "expert" ? evidenceStmt(scan) : null;
-  const children = ["vitals", "verdict", "causes", ...(ev ? ["evidence"] : []), ...(top?.question ? ["check1"] : []), "asks", "actions"];
+  const children = ["vitals", "verdict", "causes", ...(ev ? ["evidence"] : []), ...(top?.question ? ["check1"] : []), "field", "asks", "actions"];
   const tone = top && top.id !== "other" && EXPLAIN[top.id].severity !== "low" ? "alert" : "calm";
   const subtitle = complaint ? `“${complaint.slice(0, 90)}”` : "Stetho read your laptop's sensors and logs";
   const out = [
@@ -80,6 +89,7 @@ export function initialScreen(scan: Scan, complaint: string, mode: Mode): string
   if (top?.question) {
     out.push(`check1 = CheckCard(${q(top.question.id)}, ${q(top.question.text)}, ${q(top.question.options)}, ${q(top.question.why)})`);
   }
+  out.push(...fieldStmts(a.device, a.symptom));
   out.push(
     `asks = Answers([])`,
     `actions = Actions([fixBtn, techBtn])`,
@@ -157,8 +167,8 @@ export function patchFor(event: StethoEvent, ctx: PatchContext): string {
       if (id === "overheating") out.push(`safety = Callout("Always shut down and unplug before cleaning vents. Never poke inside the fan.", "warning")`);
       if (part) {
         out.push(
-          `parts = Query("findParts", ${q({ part: part.query, device: a.device })}, {items: [], source: ""})`,
-          `partsCard = PartsCard(${q(`If you need it: ${part.label.toLowerCase()}`)}, parts.items, parts.source)`,
+          `parts = Query("findParts", ${q({ part: part.query, device: a.device })}, {items: [], source: "", trace: []})`,
+          `partsCard = PartsCard(${q(`If you need it: ${part.label.toLowerCase()}`)}, parts.items, parts.source, parts.trace)`,
         );
       }
       out.push(`actions = Actions([rescanBtn, techBtn])`, `rescanBtn = Button("I did it, scan again", @Rescan(), "primary")`);

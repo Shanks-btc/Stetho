@@ -5,7 +5,7 @@
 import { createLibrary, createParser, defineAction, defineComponent } from "@openuidev/lang-core";
 import type { Analysis } from "./analyze";
 import type { Mode } from "./events";
-import { ACTION_SPECS, FIND_PARTS_TOOL, SPECS } from "./schema";
+import { ACTION_SPECS, FIELD_REPORTS_TOOL, FIND_PARTS_TOOL, SPECS } from "./schema";
 
 export const serverLibrary = createLibrary({
   components: SPECS.map((s) => defineComponent({ ...s, component: null })),
@@ -28,7 +28,7 @@ check1 = Callout("Got it: on a bed. That blocks the vents and fits the scan.", "
 const FIX_EXAMPLE = `root = Screen("Fix: Overheating", "HP Pavilion · 4 steps, safest first", "alert", [vitals, plan, liveNote, safety, partsCard, actions])
 plan = FixPlan("Do these in order", [{id: "surface", title: "Put it on a hard surface", detail: "Beds block the vents.", minutes: 1, risk: "safe"}, {id: "plan", title: "Switch to Balanced", detail: "Runs cooler.", minutes: 1, risk: "safe", command: "Settings > System > Power & battery"}])
 safety = Callout("Shut down and unplug before cleaning vents.", "warning")
-parts = Query("findParts", {part: "laptop cooling pad", device: "HP Pavilion 15"}, {items: [], source: ""})
+parts = Query("findParts", {part: "laptop cooling pad", device: "HP Pavilion 15"}, {items: [], source: "", trace: []})
 partsCard = PartsCard("If you need it: cooling pad", parts.items, parts.source)
 actions = Actions([rescanBtn, techBtn])
 rescanBtn = Button("I did it, scan again", @Rescan(), "primary")`;
@@ -61,7 +61,7 @@ export function systemPrompt(opts: { edit: boolean; mode: Mode }) {
           ]
         : []),
     ],
-    tools: [FIND_PARTS_TOOL],
+    tools: [FIND_PARTS_TOOL, FIELD_REPORTS_TOOL],
     toolExamples: opts.edit ? [PATCH_EXAMPLE, FIX_EXAMPLE] : [EXAMPLE, FIX_EXAMPLE],
     editMode: opts.edit,
     bindings: false,

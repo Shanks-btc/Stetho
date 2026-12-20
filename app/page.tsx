@@ -117,6 +117,7 @@ export default function Home() {
   const [tri, setTri] = useState<TriageState | null>(null);
   const [triText, setTriText] = useState("");
   const [shareNote, setShareNote] = useState("");
+  const [monid, setMonid] = useState({ runs: 0, spend: 0 });
   const liveBase = useRef<LiveVitals | null>(null);
   const aiAbort = useRef<AbortController | null>(null);
 
@@ -475,15 +476,15 @@ export default function Home() {
     [busy, mode, answers, doneSteps, verified, runEvent],
   );
 
-  const toolProvider = useMemo(
-    () => ({
-      findParts: async (args: Record<string, unknown>) => {
-        const res = await fetch("/api/parts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args) });
-        return res.json();
-      },
-    }),
-    [],
-  );
+  const toolProvider = useMemo(() => {
+    const call = (path: string) => async (args: Record<string, unknown>) => {
+      const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args) });
+      const data = (await res.json()) as { live?: boolean; cost?: number };
+      if (data.live) setMonid((m) => ({ runs: m.runs + 1, spend: m.spend + (data.cost ?? 0) }));
+      return data;
+    };
+    return { findParts: call("/api/parts"), fieldReports: call("/api/reports") };
+  }, []);
 
   function startSample(s: Sample) {
     reset(false);
@@ -927,6 +928,22 @@ export default function Home() {
                     <b>{(updates.reduce((a, u) => a + u.json, 0) / Math.max(1, updates.reduce((a, u) => a + u.bytes, 0))).toFixed(1)}× smaller</b>).
                   </div>
                 )}
+                <div className="monid-line">
+                  <span className="tag t-cyan">Monid</span>
+                  {monid.runs ? (
+                    <>
+                      Agent ran <b>{monid.runs}</b> live {monid.runs === 1 ? "call" : "calls"}
+                      {monid.spend ? (
+                        <>
+                          {" "}
+                          · <b>${monid.spend.toFixed(3)}</b> spent
+                        </>
+                      ) : null}
+                    </>
+                  ) : (
+                    <>Agent finds owner reports and parts on its own</>
+                  )}
+                </div>
                 <div className="writer-line">
                   <span className={`ai-dot ${aiBusy ? "on" : ""}`} />
                   {writer === "none"

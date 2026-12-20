@@ -10,6 +10,7 @@ import type { CauseId } from "./analyze";
 import type { Mode } from "./events";
 import { EXPLAIN, fixesFor } from "./fixes";
 import type { Scan } from "./scan";
+import { fieldStmts } from "./fallback";
 
 type Id = CauseId | "other";
 type Shift = Partial<Record<Id, number>>;
@@ -340,7 +341,8 @@ export function triageScreen(t: TriageState, mode: Mode): string {
   const answered = Object.keys(t.answers).length;
   const fixable = top.id !== "other";
   return [
-    `root = Screen("Quick check: no scan yet", ${q(`“${t.complaint.slice(0, 90)}”`)}, "alert", [verdict, causes, check1, check2, proof, asks, actions])`,
+    `root = Screen("Quick check: no scan yet", ${q(`“${t.complaint.slice(0, 90)}”`)}, "alert", [verdict, causes, check1, check2, field, proof, asks, actions])`,
+    ...fieldStmts("", t.symptom),
     verdictStmt(t, r, mode),
     causesStmt(r, answered),
     checkStmt(t, 0),
