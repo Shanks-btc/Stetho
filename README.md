@@ -12,9 +12,18 @@
 
 ---
 
+## At a glance
+
+| | |
+| --- | --- |
+| **What it does** | Reads your laptop's real health data (temperature, battery wear, crashes, sudden shutdowns), finds the cause, and builds a repair screen for it: a diagnosis, one-tap questions, fix steps that check themselves, and before/after proof. |
+| **Who it's for** | People whose laptop shuts down, overheats, drains, crawls or won't charge and who can't afford guesswork, plus repair technicians who want the facts before they open the case. |
+| **How to run it** | Open [stetho-delta.vercel.app](https://stetho-delta.vercel.app). To run your own copy: `npm install` then `npm run dev` ([details](#run-it-yourself)). |
+
 ## Contents
 
 - [The problem](#the-problem)
+- [Who it's for](#who-its-for)
 - [What Stetho does](#what-stetho-does)
 - [Try it](#try-it)
 - [How it works](#how-it-works)
@@ -33,6 +42,13 @@ Ask an AI why a laptop keeps shutting down and you get 600 words, nine guesses a
 - **Chat guesses.** The answer is written for every laptop at once.
 - **The cause is hidden.** Temperatures, battery wear and crash logs live inside the system. "It just turns off" is all most people can say.
 - **No proof.** You try five things from a forum and hope. There's no before and after.
+
+## Who it's for
+
+- **Everyday laptop owners**: students, remote workers and small businesses whose laptop shuts down, overheats, drains fast, runs slow or won't charge. Stetho tells them in plain words what's wrong and whether they can fix it themselves, before they pay for a repair or a new laptop.
+- **People without a laptop at hand**: anyone can start a quick check on their phone and then send the scan command to the laptop.
+- **Repair technicians**: Expert mode shows the raw readings, and the handoff note arrives with the evidence and the fixes already tried.
+- **Windows and macOS users**: both have a one-line scanner.
 
 ## What Stetho does
 
