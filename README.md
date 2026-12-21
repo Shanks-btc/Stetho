@@ -1,132 +1,230 @@
+<div align="center">
+
 # Stetho
 
 **Your laptop tells the AI what's wrong. The AI builds the repair screen.**
 
-Stetho is an AI laptop doctor built with [OpenUI](https://openui.com) for the Burn The Chat buildathon (Application track).
-Instead of a 600-word chat answer listing nine possible causes, Stetho reads your laptop's real sensors and logs,
-then answers with a screen: live readings, ranked causes, one-tap questions and a fix plan you tick off.
-Once you've fixed it, you scan again and the numbers prove it worked: **96°C → 61°C ✓**.
+[**Try it live →**](https://stetho-delta.vercel.app) · Burn The Chat 2026 · Application track · Best Use of Monid
 
-## In numbers
+<img src="docs/cover.jpg" alt="Stetho: your laptop tells the AI what's wrong. You tap. It fixes. It proves it." width="820">
 
-- **3.8× smaller:** a full session (diagnosis, one AI rewrite, one question answered) sent 3.8 KB of OpenUI Lang patches. Re-sending each screen as JSON would have been 14.3 KB.
-- **A tap is a ~130 B to 1 KB patch** instead of a whole 2–3 KB screen, merged statement by statement as it streams.
-- **0 ms to first screen** (on-device writer), then the AI rewrite lands in about 8 s on a free model.
-- **Real hardware tested:** a Zinox Elite on Windows (10 sudden shutdowns and 104 throttling events found, live link streaming).
+</div>
+
+---
+
+## Contents
+
+- [The problem](#the-problem)
+- [What Stetho does](#what-stetho-does)
+- [Try it](#try-it)
+- [How it works](#how-it-works)
+- [OpenUI Lang: screens, not paragraphs](#openui-lang-screens-not-paragraphs)
+- [Monid: an agent on every diagnosis](#monid-an-agent-on-every-diagnosis)
+- [Safe by design](#safe-by-design)
+- [Run it yourself](#run-it-yourself)
+- [Project map](#project-map)
+
+---
+
+## The problem
+
+Ask an AI why a laptop keeps shutting down and you get 600 words, nine guesses and **not one reading from the actual machine**.
+
+- **Chat guesses.** The answer is written for every laptop at once.
+- **The cause is hidden.** Temperatures, battery wear and crash logs live inside the system. "It just turns off" is all most people can say.
+- **No proof.** You try five things from a forum and hope. There's no before and after.
+
+## What Stetho does
+
+Stetho asks the machine first, then answers with the right screen for each moment instead of a wall of text.
+
+| | |
+| --- | --- |
+| **Real readings** | A read-only scan collects temperature, battery wear and cycles, memory, disk, startup apps, and 14 days of sudden shutdowns, crashes and thermal throttling. |
+| **A diagnosis you can see** | Live gauges, a verdict with a confidence score, ranked causes with their evidence, and the causes the scan **ruled out**. |
+| **One question, one tap** | When sensors can't see something (like where the laptop sits), Stetho asks once. Your tap updates only what changed. |
+| **Fix it while it watches** | Vitals stream live from the laptop. Fix steps **tick themselves** when the readings confirm them. |
+| **Proof** | Scan again and Stetho shows before vs after, e.g. **96°C → 61°C ✓**, plus a share card for your fix. |
+| **An agent that looks outside** | Through **Monid**, Stetho's agent finds what other owners of the exact model reported, and real parts with prices. |
+| **Ask anything** | "Can I leave it charging overnight?" The AI answers by building a new section of the screen: a verdict, a checklist against your readings, a warning. |
+| **Works on any phone** | No laptop nearby? Tap the symptom and get a quick-check screen in seconds, then send the scan command to your laptop. |
+| **Beginner or Expert** | Every screen switches between plain words and technical detail. |
+| **Technician handoff** | A one-page note with the readings and what you already tried, so you walk into a repair shop with facts. |
+
+<p align="center">
+  <img src="public/shots/diagnosis.jpg" alt="Diagnosis screen with vitals gauges and a verdict" width="49%">
+  <img src="public/shots/fix.jpg" alt="Fix plan with steps verified live" width="49%">
+</p>
+<p align="center">
+  <img src="public/shots/answer.jpg" alt="Ask Stetho answer built into the screen" width="49%">
+  <img src="public/shots/compare.jpg" alt="Before and after: 96°C down to 61°C" width="49%">
+</p>
+
+## Try it
+
+**1. On any device: quick check.** Open [stetho-delta.vercel.app](https://stetho-delta.vercel.app), tap a symptom (shuts down, battery, slow, hot, crashes, won't charge) and answer two taps. No install.
+
+**2. Sample machines.** Four laptops with real-shaped scans, a simulated live feed and a follow-up scan:
+
+| Sample | Symptom | Finding |
+| --- | --- | --- |
+| HP Pavilion 15 | Shuts down when it gets hot | 96°C, 6 sudden shutdowns |
+| ThinkPad E14 | Dies at 40% battery | 58% battery health, 812 cycles |
+| Dell Inspiron | Painfully slow | 93% RAM used, 4% disk free |
+| MacBook Air M2 | Dies on battery | 79% battery health, 642 cycles |
+
+**3. Your own laptop.** Paste one line. It's read-only and needs no admin or sudo.
+
+```powershell
+# Windows (PowerShell)
+irm https://stetho-delta.vercel.app/scan.ps1 | iex
+```
+
+```bash
+# macOS (Terminal)
+curl -fsSL https://stetho-delta.vercel.app/scan.sh | bash
+```
+
+Tested on real hardware: on a Zinox Elite (Windows), Stetho found 10 sudden shutdowns and 104 throttling events, with live readings streaming.
 
 ## How it works
 
-1. **Scan.** Windows (PowerShell) or macOS (Terminal):
-   ```powershell
-   irm https://<your-deployment>/scan.ps1 | iex
-   ```
-   ```bash
-   curl -fsSL https://<your-deployment>/scan.sh | bash
-   ```
-   On a Mac it reads battery health and cycle count, CPU, memory, disk, login items and the **cause of every
-   shutdown in the last 14 days** from the unified log (heat, battery fault, crash), with no sudo.
-   The scanner is read-only and needs no admin rights. It reads:
-   - CPU load and temperature
-   - Battery design vs full-charge capacity and cycle count (`powercfg /batteryreport`)
-   - Memory and disk usage
-   - Top processes and startup apps
-   - Sudden shutdowns (Kernel-Power 41), blue screens (BugCheck 1001) and thermal throttling (Kernel-Processor-Power 37) from the last 14 days
+```mermaid
+flowchart LR
+  A[Scanner<br/>PowerShell / bash<br/>read-only] -->|scan in URL #hash| B[Analyzer<br/>ranked + ruled-out causes]
+  B --> C[Instant screen<br/>OpenUI Lang]
+  C --> D[AI rewrite<br/>OpenUI Lang patch]
+  D --> E[Renderer]
+  E -->|tap / ask / fix| F[Event]
+  F --> G[Patch: only the<br/>statements that changed]
+  G --> E
+  E -->|Query| H[Monid agent<br/>owner reports, parts]
+  A -.->|live link 127.0.0.1| I[Live vitals<br/>self-ticking steps]
+  I --> E
+```
 
-   It then opens Stetho with the scan in the URL `#hash`. Browsers never send the hash to a server.
-2. **Analyze.** A deterministic analyzer (`lib/analyze.ts`) ranks causes with evidence, and also shows what the scan
-   **ruled out**, so every bar on screen is grounded in a real reading.
-3. **Generate the screen.** The model (OpenUI Cloud free models, or Nebius / any OpenAI-compatible endpoint) writes the screen in **OpenUI Lang** using
-   Stetho's own component library:
-   - `Vitals`, `Verdict`, `CauseBoard`, `CheckCard`
-   - `FixPlan`, `Evidence`, `Callout`, `PartsCard`
-   - `BeforeAfter`, `Handoff`, `Actions`, `Button`
+1. **Scan.** The scanner reads sensors, battery reports and system logs:
+   - On Windows, sudden shutdowns (Kernel-Power 41), blue screens (BugCheck 1001) and thermal throttling (Kernel-Processor-Power 37).
+   - On macOS, the cause of every shutdown in the last 14 days, from the system log.
 
-   It streams in and renders as it arrives.
-4. **Patch, don't regenerate.** Every tap is sent as an event: answering a question, starting the fix, ticking the last
-   step, switching between beginner and expert, or re-scanning. The model replies with an OpenUI Lang **patch** containing
-   only the statements that changed, and the client merges each statement as soon as it's complete
-   (`mergeStatements`). Bars move while the rest of the patch is still streaming. The footer shows the real numbers, e.g.
-   *last update 210 B of OpenUI Lang · full screen 2.1 KB · same screen as JSON 3.3 KB*.
-5. **A Monid agent on every screen.** Stetho's screens call two tools as OpenUI `Query` statements, and both run one
-   general agent loop on Monid (`lib/monid.ts`):
-   - `fieldReports`: on every diagnosis, the agent searches the web for what other owners of *this exact model*
-     report about *this symptom* (e.g. Lenovo support pages, Reddit, iFixit threads for a ThinkPad E14 battery drain).
-     The screen shows the laptop's own readings and other owners' reports side by side.
-   - `findParts`: when a part would fix the problem, it finds real listings with prices.
+   It opens Stetho with the results in the link's `#hash`, which browsers never send to a server.
+2. **Analyze.** A deterministic analyzer (`lib/analyze.ts`) ranks causes with evidence, rules causes out when the data contradicts them, and keeps a "something the scan can't see" option so it never over-claims.
+3. **Instant screen.** An on-device writer (`lib/fallback.ts`) produces the screen in OpenUI Lang in 0 ms.
+4. **AI rewrite.** The model rewrites the screen for this person as an OpenUI Lang **patch**, about 8 s on a free OpenUI Cloud model. The patch merges statement by statement as it streams. If the model's output doesn't parse, the instant screen stays, so the demo can't break.
+5. **Every tap is a patch.** Answering a question, starting the fix, asking a question or re-scanning sends an event. The model replies with only the statements that changed.
+6. **Live Mode.** The scanner keeps a small link open on `127.0.0.1`, guarded by a random token. Temperature, CPU and memory stream into the vitals monitor, and fix steps tick themselves when the readings prove them done (e.g. the top app closed, the power plan switched).
+7. **Re-scan.** Stetho compares the new scan with the first and builds the before/after screen.
 
-   The loop:
-   1. **discover** candidate endpoints for the goal and rank them
-   2. **inspect** the best one's input schema
-   3. fill the input, using simple rules when there's an obvious query field and the model otherwise
-   4. **run** it, polling if it's async; if the endpoint rejects the input, retry once with the other kind of fill,
-      then fail over to the next endpoint
-   5. normalize the output
+## OpenUI Lang: screens, not paragraphs
 
-   Every Monid card has a **"How the agent found this"** trail (e.g. `discover → 10 endpoints · inspect
-   Litescrape/google/search · run → 400 · inspect MrScraper/serp/google · run → completed, 4 results · $0.001`). The
-   sidebar counts live Monid calls and spend for the session. Without a key, or if every endpoint fails, the cards show
-   plain store and forum search links. They never show invented results.
-6. **Live Mode.** After the scan, the scanner keeps a small link open on `127.0.0.1` only, guarded by a random
-   token. While you fix things, the page streams temperature, CPU and memory into the vitals monitor.
-   **Fix steps tick themselves when the readings confirm them** (for example, closing Chrome, switching the
-   power plan, plugging in the charger), and "Scan again" re-scans through the link without opening a new tab.
-   The sample machines get a simulated feed that responds to the steps you tick.
-7. **Ask Stetho.** Type any question ("Can I leave it charging overnight?") and the AI answers by **composing a
-   new section of the screen**: an `Answer` with a verdict, plus whatever fits (a `Checklist` against your readings,
-   `Options` with rough costs, a `FixPlan`, a warning). The answer is an OpenUI Lang patch, not a chat message.
-8. **Instant screens, AI rewrite.** Every screen and patch appears instantly from the on-device writer. The model
-   then rewrites it for this person in the background, as an OpenUI Lang patch that merges statement by statement.
-9. **Re-scan.** Run the same command again. Stetho compares the new scan with the first one and writes the `BeforeAfter` screen.
+Every screen, patch and answer is OpenUI Lang, written against Stetho's own component library (`lib/schema.ts`, `components/stetho-library.tsx`):
 
-The deterministic writer (`lib/fallback.ts`) writes the same OpenUI Lang the model would. It's used when no key is set,
-as the reference the model improves on, and as a safety net: if the model's output doesn't parse, the client swaps in
-the reference. The demo can't break on stage.
+`Screen` · `Vitals` · `Verdict` · `CauseBoard` · `CheckCard` · `Evidence` · `FixPlan` · `Callout` · `PartsCard` · `FieldReports` · `BeforeAfter` · `Handoff` · `Answers` · `Answer` · `Checklist` · `Options` · `Actions` · `Button`
 
-## Try it without Windows
+**In numbers:**
 
-The landing page has three sample machines with matching "after" scans:
-- a hot HP Pavilion
-- a worn-out ThinkPad battery
-- a slow Dell
+- **About 4× smaller:** in one measured session (diagnosis, AI rewrite, one answer), the OpenUI Lang patches came to 3.8 KB, where re-sending each screen as JSON would have taken 14.3 KB.
+- **A tap is about 130 B to 1 KB**, instead of a whole 2–3 KB screen.
+- **0 ms to the first screen**, then the AI rewrite.
 
-## Run locally
+The sidebar shows these numbers live for your own session.
+
+## Monid: an agent on every diagnosis
+
+Stetho's screens call two tools as OpenUI `Query` statements. Both run one general agent loop on [Monid](https://monid.ai) (`lib/monid.ts`):
+
+- **`fieldReports`** runs on every diagnosis. It finds what other owners of *this exact model* reported about *this symptom*. Live examples:
+  - HP Support Community, Reddit and iFixit for an HP Pavilion that shuts down
+  - Lenovo support pages for a ThinkPad E14 battery drain
+  - Dell Community threads for a slow Inspiron
+- **`findParts`** runs when a part would fix it, and returns real listings with prices.
+
+**The loop**
+
+1. **discover:** find candidate endpoints for the goal and rank them.
+2. **inspect:** read the best endpoint's input schema.
+3. **fill:** build the input with simple rules when there's an obvious query field, and with the model otherwise.
+4. **run:** call it, polling if it's async. If the endpoint rejects the input, retry once with the other kind of fill, then fail over to the next endpoint.
+5. **normalize:** turn the output into report or part cards.
+
+**What the user sees**
+
+- Every Monid card has a **"How the agent found this"** trail. Example:
+
+  ```
+  discover "google web search results" → 10 endpoints
+  inspect Litescrape/google/search
+  run → completed, 4 results · $0.00015
+  ```
+
+- The sidebar counts live Monid calls and spend for the session, e.g. *Agent ran 1 live call · $0.00015 spent*.
+- Without a key, or if every endpoint fails, the cards show plain search links. They never show invented results.
+
+## Safe by design
+
+- **Read-only.** The scanner installs nothing, changes no settings and needs no admin or sudo. You can read the whole script first: [`/scan.ps1`](https://stetho-delta.vercel.app/scan.ps1) · [`/scan.sh`](https://stetho-delta.vercel.app/scan.sh).
+- **Your scan stays in the link.** Only a compact summary goes to the AI, and only when you start a diagnosis.
+- **A private live link.** It listens only on `127.0.0.1` behind a random token, and the Windows link closes by itself after 45 minutes.
+- **Honest quick check.** Without a scan, odds come from your answers only, the top cause is capped, and no readings are ever invented.
+
+## Run it yourself
 
 ```bash
 npm install
-cp .env.example .env.local   # add NEBIUS_API_KEY and MONID_API_KEY (both optional)
-npm run dev
-npm test
+cp .env.example .env.local
+npm run dev      # http://localhost:3000
+npm test         # 11 tests: screens, patches, quick check, Monid parsing
 ```
 
 | Variable | What it does |
 | --- | --- |
-| `THESYS_API_KEY` | Free OpenUI Cloud key (free Gemini models, no card). Get it with `npx @openuidev/cli@latest generate-api-key`. |
-| `NEBIUS_API_KEY` | Alternative: Nebius Token Factory. With no model key at all, Stetho uses the deterministic writer. |
-| `LLM_BASE_URL`, `LLM_MODEL` | Optional: any OpenAI-compatible endpoint or model. By default it picks the best available model on your Nebius account. |
-| `MONID_API_KEY` | Live parts and prices. Without it, the parts card links to store searches (no made-up prices). |
-| `STETHO_OFFLINE=1` | Force the deterministic writer. |
+| `THESYS_API_KEY` | Free OpenUI Cloud key (free models, no card): `npx @openuidev/cli@latest generate-api-key`. |
+| `NEBIUS_API_KEY` | Alternative model provider (Nebius Token Factory). |
+| `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` | Any OpenAI-compatible endpoint and model. |
+| `OPENUI_BASE_URL` | Override the OpenUI Cloud endpoint. |
+| `MONID_API_KEY` | Monid key for owner reports and parts (`monidapi` or `MONIDAPI` also work). |
+| `STETHO_OFFLINE=1` | Use only the on-device writer. |
 
-## Deploy
+With no keys at all, Stetho still works using its own writer and plain search links.
 
-Import the repo on Vercel, add the env vars, and deploy. The scanner command on the landing page uses the deployment's address automatically.
+**Deploy:** import the repo on Vercel, add the variables, deploy. The scan commands use the deployment's own address automatically. `/api/health` reports which model and keys are active.
 
 ## Project map
 
 ```
-app/page.tsx                 the app: streaming, patch merging, re-scan flow, byte meter
-app/api/diagnose/route.ts    streams OpenUI Lang (full screen or patch), validates, falls back
-app/api/parts/route.ts       findParts tool → Monid
-app/api/reports/route.ts     fieldReports tool → Monid (owner reports)
-app/scan.ps1/route.ts        serves the Windows scanner with this deployment's URL
-components/stetho-library.tsx  OpenUI component library (React renderers)
-lib/schema.ts                component + action schemas shared by server and client
-lib/prompt.ts                system prompt from the library, examples, validation
-lib/analyze.ts               scan → vitals, ranked causes, ruled-out causes
-lib/fallback.ts              deterministic OpenUI Lang writer (screens + patches)
-lib/fixes.ts                 fix steps per cause, beginner and expert wording
-lib/monid.ts                 Monid discover → inspect → run → normalize
-lib/scanner-script.ts        the Windows (PowerShell) scanner
-lib/scanner-mac.ts           the macOS (bash) scanner
+app/
+  page.tsx                  landing + app: streaming, patch merging, live mode, quick check, re-scan
+  api/diagnose/route.ts     streams OpenUI Lang screens and patches, validates, falls back
+  api/reports/route.ts      fieldReports tool → Monid (owner reports)
+  api/parts/route.ts        findParts tool → Monid (parts and prices)
+  api/health/route.ts       model and key status
+  scan.ps1/  scan.sh/       serve the scanners with this deployment's URL
+components/
+  stetho-library.tsx        OpenUI component library (React renderers)
+  landing.tsx               landing page sections
+  share-card.tsx            before/after share card
+  visuals.tsx               scanner ring, live traces
+lib/
+  schema.ts                 component, action and tool schemas
+  prompt.ts                 system prompt from the library, validation
+  analyze.ts                scan → vitals, ranked and ruled-out causes, before/after
+  fallback.ts               on-device OpenUI Lang writer (screens and patches)
+  triage.ts                 quick check from the symptom alone
+  fixes.ts                  fix steps per cause, Windows and macOS, beginner and expert
+  monid.ts                  Monid agent: discover → inspect → fill → run → normalize
+  live.ts                   live vitals and self-verifying steps
+  llm.ts                    model calls and free-model fallback chain
+  scanner-script.ts         Windows scanner (PowerShell)
+  scanner-mac.ts            macOS scanner (bash)
+tests/                      screen, patch, quick-check and Monid tests
 ```
 
-MIT licensed.
+---
+
+<div align="center">
+
+**Built with [OpenUI](https://openui.com) and [Monid](https://monid.ai)** · MIT licensed
+
+*Burn the chat. Keep the answer.*
+
+</div>
